@@ -1,0 +1,223 @@
+package server
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"os"
+
+	// "os"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Config represents the complete Magnetar server configuration.
+type Config struct {
+	GRPC       GRPCConfig       `yaml:"grpc"`
+	HTTP       HTTPConfig       `yaml:"http"`
+	Database   DatabaseConfig   `yaml:"database"`
+	Storage    StorageConfig    `yaml:"storage"`
+	Ingestion  IngestionConfig  `yaml:"ingestion"`
+	Background BackgroundConfig `yaml:"background"`
+}
+
+
+type GRPCConfig struct {
+	Address string `yaml:"address"`
+}
+
+type HTTPConfig struct {
+	Enabled bool   `yaml:"enabled"`
+	Address string `yaml:"address"`
+}
+
+type DatabaseConfig struct {
+	DSN string `yaml:"dsn"`
+}
+
+
+type StorageConfig struct {
+	Endpoint        string `yaml:"endpoint"`
+	Bucket          string `yaml:"bucket"`
+	Region          string `yaml:"region"`
+	AccessKeyID     string `yaml:"access_key_id"`
+	SecretAccessKey string `yaml:"secret_access_key"`
+}
+
+type IngestionConfig struct {
+	MaxConcurrentChunks       int `yaml:"max_concurrent_chunks"`
+	MaxConcurrentFinalizations int `yaml:"max_concurrent_finalizations"`
+	PromotionWorkers          int `yaml:"promotion_workers"`
+	PromotionQueueSize        int `yaml:"promotion_queue_size"`
+}
+
+
+type BackgroundConfig struct {
+	RecoveryInterval Duration `yaml:"recovery_interval"`
+	CleanupInterval  Duration `yaml:"cleanup_interval"`
+}
+
+// Duration allows YAML configuration to use human-readable durations,
+// such as "30s", "5m", or "1h".
+type Duration time.Duration
+
+func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
+	var value string
+
+	if err := node.Decode(&value); err != nil {
+		return fmt.Errorf("duration must be a string: %w", err)
+	}
+
+	parsed, err := time.ParseDuration(value)
+	if err != nil {
+		return fmt.Errorf("invalid duration %q: %w", value, err)
+	}
+
+	*d = Duration(parsed)
+	return nil
+}
+
+func (d Duration) Value() time.Duration {
+	return time.Duration(d)
+}
+
+
+// DefaultConfig returns the default server configuration.
+func DefaultConfig() Config {
+	return Config{
+		GRPC: GRPCConfig{
+			Address: "127.0.0.1:9090",
+		},
+		HTTP: HTTPConfig{
+			Enabled: false,
+			Address: "127.0.0.1:8080",
+		},
+		Ingestion: IngestionConfig{
+			MaxConcurrentChunks:       5,
+			MaxConcurrentFinalizations: 2,
+			PromotionWorkers:          3,
+			PromotionQueueSize:        30,
+		},
+		Background: BackgroundConfig{
+			RecoveryInterval: Duration(30 * time.Second),
+			CleanupInterval:  Duration(5 * time.Minute),
+		},
+	}
+}
+
+
+// LoadConfig loads configuration from a YAML file.
+//
+// Defaults are applied first, so omitted YAML fields retain their
+// default values.
+func LoadConfig(path string) (Config, error) {
+	cfg := DefaultConfig()
+
+	file, err := os.Open(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("open configuration: %w", err)
+	}
+	defer file.Close()
+
+	decoder := yaml.NewDecoder(file)
+	decoder.KnownFields(true)
+
+	if err := decoder.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("decode configuration: %w", err)
+	}
+
+	// Reject additional YAML documents. A configuration file should
+	// contain exactly one document.
+	var extra yaml.Node
+
+if err := decoder.Decode(&extra); err != io.EOF {
+    if err == nil {
+        return Config{}, fmt.Errorf(
+            "configuration must contain only one YAML document",
+        )
+    }
+
+    return Config{}, fmt.Errorf(
+        "decode trailing configuration: %w",
+        err,
+    )
+}
+
+	if err := cfg.Validate(); err != nil {
+		return Config{}, fmt.Errorf("validate configuration: %w", err)
+	}
+
+	return cfg, nil
+}
+
+
+// Validate checks whether the configuration is internally consistent.
+func (c Config) Validate() error {
+	if err := validateAddress("grpc.address", c.GRPC.Address); err != nil {
+		return err
+	}
+
+	if c.HTTP.Enabled {
+		if err := validateAddress("http.address", c.HTTP.Address); err != nil {
+			return err
+		}
+	}
+
+	if strings.TrimSpace(c.Database.DSN) == "" {
+		return fmt.Errorf("database.dsn is required")
+	}
+
+	if strings.TrimSpace(c.Storage.Bucket) == "" {
+		return fmt.Errorf("storage.bucket is required")
+	}
+
+	if strings.TrimSpace(c.Storage.Region) == "" {
+		return fmt.Errorf("storage.region is required")
+	}
+
+	if (c.Storage.AccessKeyID == "") != (c.Storage.SecretAccessKey == "") {
+		return fmt.Errorf(
+			"storage.access_key_id and storage.secret_access_key must be provided together",
+		)
+	}
+
+	if c.Ingestion.MaxConcurrentChunks <= 0 {
+		return fmt.Errorf("ingestion.max_concurrent_chunks must be greater than zero")
+	}
+
+	if c.Ingestion.MaxConcurrentFinalizations <= 0 {
+		return fmt.Errorf("ingestion.max_concurrent_finalizations must be greater than zero")
+	}
+
+	if c.Ingestion.PromotionWorkers <= 0 {
+		return fmt.Errorf("ingestion.promotion_workers must be greater than zero")
+	}
+
+	if c.Ingestion.PromotionQueueSize <= 0 {
+		return fmt.Errorf("ingestion.promotion_queue_size must be greater than zero")
+	}
+
+	if c.Background.RecoveryInterval.Value() <= 0 {
+		return fmt.Errorf("background.recovery_interval must be greater than zero")
+	}
+
+	if c.Background.CleanupInterval.Value() <= 0 {
+		return fmt.Errorf("background.cleanup_interval must be greater than zero")
+	}
+
+	return nil
+}
+
+func validateAddress(name, address string) error {
+	if strings.TrimSpace(address) == "" {
+		return fmt.Errorf("%s is required", name)
+	}
+
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		return fmt.Errorf("%s is invalid: %w", name, err)
+	}
+
+	return nil
+}

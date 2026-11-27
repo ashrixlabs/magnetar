@@ -1,0 +1,27 @@
+grpc:
+  address: "127.0.0.1:9090"
+
+http:
+  enabled: false
+  address: "127.0.0.1:8080"
+
+database:
+  dsn: "postgres://magnetar:password@localhost:5432/magnetar?sslmode=disable"
+
+storage:
+  endpoint: ""
+  bucket: "magnetar-content"
+  region: "us-east-1"
+  access_key_id: ""
+  secret_access_key: ""
+
+ingestion:
+  max_concurrent_chunks: 5
+  max_concurrent_finalizations: 2
+  promotion_workers: 3
+  promotion_queue_size: 30
+
+background:
+  recovery_interval: "30s"
+  cleanup_interval: "5m"
+

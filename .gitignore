@@ -1,0 +1,13 @@
+.env
+tmp/
+*.key
+*.crt
+*.key.enc
+*.exe
+*.out
+*.prof
+.vscode/
+cmd/*/docs
+*.db
+*.sqlite
+*.sqlite3
