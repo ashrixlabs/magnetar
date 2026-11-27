@@ -35,7 +35,7 @@ func run() error {
 		return fmt.Errorf("load configuration: %w", err)
 	}
 
-		// Initialize structured logging.
+	// Initialize structured logging.
 	if err := logger.Init("INFO"); err != nil {
 		return fmt.Errorf("logger error: %w", err)
 	}

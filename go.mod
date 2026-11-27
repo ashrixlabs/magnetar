@@ -1,6 +1,6 @@
 module github.com/ashrixlabs/magnetar
 
-go 1.26.8
+go 1.27.4
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.48.1 // indirect

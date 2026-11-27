@@ -6,7 +6,6 @@ package document
 // 	"strings"
 // )
 
-
 // var (
 // 	ErrInvalidDocument = errors.New("invalid document")
 // 	ErrNotFound = errors.New("document not found")
@@ -15,7 +14,6 @@ package document
 // type Service struct {
 // 	repo Repository
 // }
-
 
 // func NewService(repo Repository) *Service {
 // 	return &Service{

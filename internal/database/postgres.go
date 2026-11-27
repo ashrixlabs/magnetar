@@ -1,66 +1,81 @@
 package database
 
-
 import (
-    "context"
-    "fmt"
-    "time"
+	"context"
+	"errors"
+	"fmt"
+	"time"
 
-    "github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Config struct {
-    URL             string
-    MaxConns        int32
-    MinConns        int32
-    MaxConnLifetime time.Duration
-    MaxConnIdleTime time.Duration
-    HealthCheckTime time.Duration
+	DSN             string
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+	ConnMaxIdleTime time.Duration
+	PingTimeout     time.Duration
 }
 
-func Open(
-    ctx context.Context,
-    cfg Config,
-) (*pgxpool.Pool, error) {
-    poolConfig, err := pgxpool.ParseConfig(cfg.URL)
-    if err != nil {
-        return nil, fmt.Errorf(
-            "parse postgres config: %w",
-            err,
-        )
-    }
+func Open(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
+	if ctx == nil {
+		return nil, errors.New("database context cannot be nil")
+	}
 
-    poolConfig.MaxConns = cfg.MaxConns
-    poolConfig.MinConns = cfg.MinConns
-    poolConfig.MaxConnLifetime = cfg.MaxConnLifetime
-    poolConfig.MaxConnIdleTime = cfg.MaxConnIdleTime
-    poolConfig.HealthCheckPeriod = cfg.HealthCheckTime
+	if cfg.DSN == "" {
+		return nil, errors.New("database DSN is required")
+	}
 
-    pool, err := pgxpool.NewWithConfig(
-        ctx,
-        poolConfig,
-    )
-    if err != nil {
-        return nil, fmt.Errorf(
-            "create postgres pool: %w",
-            err,
-        )
-    }
+	if cfg.MaxOpenConns <= 0 {
+		return nil, errors.New("max open connections must be positive")
+	}
 
-    pingCtx, cancel := context.WithTimeout(
-        ctx,
-        5*time.Second,
-    )
-    defer cancel()
+	if cfg.MaxIdleConns < 0 {
+		return nil, errors.New("max idle connections cannot be negative")
+	}
 
-    if err := pool.Ping(pingCtx); err != nil {
-        pool.Close()
+	if cfg.MaxIdleConns > cfg.MaxOpenConns {
+		return nil, errors.New("max idle connections cannot exceed max open connections")
+	}
 
-        return nil, fmt.Errorf(
-            "ping postgres: %w",
-            err,
-        )
-    }
+	if cfg.ConnMaxLifetime <= 0 {
+		return nil, errors.New("connection max lifetime must be positive")
+	}
 
-    return pool, nil
+	if cfg.ConnMaxIdleTime <= 0 {
+		return nil, errors.New("connection max idle time must be positive")
+	}
+
+	if cfg.PingTimeout <= 0 {
+		return nil, errors.New("database ping timeout must be positive")
+	}
+
+	poolConfig, err := pgxpool.ParseConfig(cfg.DSN)
+	if err != nil {
+		return nil, errors.New("db dsn invalid")
+	}
+
+	poolConfig.MaxConns = int32(cfg.MaxOpenConns)
+	poolConfig.MaxConnLifetime = cfg.ConnMaxLifetime
+	poolConfig.MaxConnIdleTime = cfg.ConnMaxIdleTime
+
+	pool, err := pgxpool.NewWithConfig(
+		ctx,
+		poolConfig,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create postgres pool: %w", err)
+	}
+
+	pingCtx, cancel := context.WithTimeout(ctx, cfg.PingTimeout)
+	defer cancel()
+
+	if err := pool.Ping(pingCtx); err != nil {
+		pool.Close()
+
+		return nil, fmt.Errorf("ping postgres: %w", err)
+	}
+
+	return pool, nil
 }

@@ -23,7 +23,6 @@ type Config struct {
 	Background BackgroundConfig `yaml:"background"`
 }
 
-
 type GRPCConfig struct {
 	Address string `yaml:"address"`
 }
@@ -34,9 +33,14 @@ type HTTPConfig struct {
 }
 
 type DatabaseConfig struct {
-	DSN string `yaml:"dsn"`
+	DSN              string   `yaml:"dsn"`
+	MaxOpenConns     int      `yaml:"max_open_conns"`
+	MaxIdleConns     int      `yaml:"max_idle_conns"`
+	ConnMaxLifetime  Duration `yaml:"conn_max_lifetime"`
+	ConnMaxIdleTime  Duration `yaml:"conn_max_idle_time"`
+	PingTimeout      Duration `yaml:"ping_timeout"`
+	MigrationTimeout Duration `yaml:"migration_timeout"`
 }
-
 
 type StorageConfig struct {
 	Endpoint        string `yaml:"endpoint"`
@@ -47,12 +51,11 @@ type StorageConfig struct {
 }
 
 type IngestionConfig struct {
-	MaxConcurrentChunks       int `yaml:"max_concurrent_chunks"`
+	MaxConcurrentChunks        int `yaml:"max_concurrent_chunks"`
 	MaxConcurrentFinalizations int `yaml:"max_concurrent_finalizations"`
-	PromotionWorkers          int `yaml:"promotion_workers"`
-	PromotionQueueSize        int `yaml:"promotion_queue_size"`
+	PromotionWorkers           int `yaml:"promotion_workers"`
+	PromotionQueueSize         int `yaml:"promotion_queue_size"`
 }
-
 
 type BackgroundConfig struct {
 	RecoveryInterval Duration `yaml:"recovery_interval"`
@@ -83,7 +86,6 @@ func (d Duration) Value() time.Duration {
 	return time.Duration(d)
 }
 
-
 // DefaultConfig returns the default server configuration.
 func DefaultConfig() Config {
 	return Config{
@@ -94,11 +96,20 @@ func DefaultConfig() Config {
 			Enabled: false,
 			Address: "127.0.0.1:8080",
 		},
+		Database: DatabaseConfig{
+			DSN:              "",
+			MaxOpenConns:     20,
+			MaxIdleConns:     5,
+			ConnMaxLifetime:  Duration(30 * time.Minute),
+			ConnMaxIdleTime:  Duration(5 * time.Minute),
+			PingTimeout:      Duration(5 * time.Second),
+			MigrationTimeout: Duration(60 * time.Second),
+		},
 		Ingestion: IngestionConfig{
-			MaxConcurrentChunks:       5,
+			MaxConcurrentChunks:        5,
 			MaxConcurrentFinalizations: 2,
-			PromotionWorkers:          3,
-			PromotionQueueSize:        30,
+			PromotionWorkers:           3,
+			PromotionQueueSize:         30,
 		},
 		Background: BackgroundConfig{
 			RecoveryInterval: Duration(30 * time.Second),
@@ -106,7 +117,6 @@ func DefaultConfig() Config {
 		},
 	}
 }
-
 
 // LoadConfig loads configuration from a YAML file.
 //
@@ -132,18 +142,18 @@ func LoadConfig(path string) (Config, error) {
 	// contain exactly one document.
 	var extra yaml.Node
 
-if err := decoder.Decode(&extra); err != io.EOF {
-    if err == nil {
-        return Config{}, fmt.Errorf(
-            "configuration must contain only one YAML document",
-        )
-    }
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return Config{}, fmt.Errorf(
+				"configuration must contain only one YAML document",
+			)
+		}
 
-    return Config{}, fmt.Errorf(
-        "decode trailing configuration: %w",
-        err,
-    )
-}
+		return Config{}, fmt.Errorf(
+			"decode trailing configuration: %w",
+			err,
+		)
+	}
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, fmt.Errorf("validate configuration: %w", err)
@@ -151,7 +161,6 @@ if err := decoder.Decode(&extra); err != io.EOF {
 
 	return cfg, nil
 }
-
 
 // Validate checks whether the configuration is internally consistent.
 func (c Config) Validate() error {
@@ -166,7 +175,35 @@ func (c Config) Validate() error {
 	}
 
 	if strings.TrimSpace(c.Database.DSN) == "" {
-		return fmt.Errorf("database.dsn is required")
+		return fmt.Errorf("database DSN is required")
+	}
+
+	if c.Database.MaxOpenConns <= 0 {
+		return fmt.Errorf("database max_open_conns must be greater than zero")
+	}
+
+	if c.Database.MaxIdleConns < 0 {
+		return fmt.Errorf("database max_idle_conns cannot be negative")
+	}
+
+	if c.Database.MaxIdleConns > c.Database.MaxOpenConns {
+		return fmt.Errorf("database max_idle_conns cannot exceed max_open_conns")
+	}
+
+	if c.Database.ConnMaxLifetime.Value() <= 0 {
+		return fmt.Errorf("database conn_max_lifetime must be positive")
+	}
+
+	if c.Database.ConnMaxIdleTime.Value() <= 0 {
+		return fmt.Errorf("database conn_max_idle_time must be positive")
+	}
+
+	if c.Database.PingTimeout.Value() <= 0 {
+		return fmt.Errorf("database ping_timeout must be positive")
+	}
+
+	if c.Database.MigrationTimeout.Value() <= 0 {
+		return fmt.Errorf("database migration_timeout must be positive")
 	}
 
 	if strings.TrimSpace(c.Storage.Bucket) == "" {

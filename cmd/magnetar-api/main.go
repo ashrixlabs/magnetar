@@ -9,16 +9,15 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-
 	// "github.com/ashrixlabs/magnetar/internal/document"
 	// httptransport "github.com/ashrixlabs/magnetar/internal/transport/http"
 )
 
-func main(){
+func main() {
 	// Initialize infrastructure deps
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	
+
 	// Construct the repository
 	// repo := document.FakeRepository{
 	// 	Documents: map[string]document.Document{},
@@ -46,10 +45,10 @@ func main(){
 	server := &http.Server{
 		Addr: ":8080",
 		// Handler: handler,
-		ReadHeaderTimeout: 5*time.Second,
-		ReadTimeout: 15*time.Second,
-		WriteTimeout: 30*time.Second,
-		IdleTimeout: 60*time.Second,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	serverErrors := make(chan error, 1)

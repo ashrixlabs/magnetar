@@ -49,7 +49,6 @@
 // 	fmt.Printf("Sync completed in %v\n", syncDuration)
 // }
 
-
 // type infiniteReader struct {
 // 	pattern []byte
 // 	offset int
@@ -64,9 +63,6 @@
 // 	return n, nil
 // }
 
-
-
-
 package main
 
 import (
@@ -77,9 +73,9 @@ import (
 
 func main() {
 	const (
-		fileName = "benchmark.dat"
-		fileSize = 100 * 1024 * 1024 // 100 MiB
-		chunkSize = 1024 * 1024      // 1 MiB
+		fileName  = "benchmark.dat"
+		fileSize  = 100 * 1024 * 1024 // 100 MiB
+		chunkSize = 1024 * 1024       // 1 MiB
 	)
 
 	file, err := os.Create(fileName)

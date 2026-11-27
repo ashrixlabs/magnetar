@@ -6,8 +6,15 @@ http:
   address: "127.0.0.1:8080"
 
 database:
-  dsn: "postgres://magnetar:password@localhost:5432/magnetar?sslmode=disable"
+  dsn: "postgres://postgres:12345678@localhost:5432/magnetar_dev?sslmode=disable"
+  max_open_conns: 20
+  max_idle_conns: 5
+  conn_max_lifetime: "30m"
+  conn_max_idle_time: "5m"
+  ping_timeout: "5s"
+  migration_timeout: "60s"
 
+  
 storage:
   endpoint: ""
   bucket: "magnetar-content"

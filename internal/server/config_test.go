@@ -18,7 +18,6 @@ func validTestConfig() Config {
 	return cfg
 }
 
-
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
 
@@ -46,7 +45,7 @@ func TestConfigValidate(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "valid configuration",
+			name:   "valid configuration",
 			modify: func(c *Config) {},
 		},
 		{
@@ -216,8 +215,6 @@ background:
 		t.Error("cleanup interval was not parsed correctly")
 	}
 }
-
-
 
 func TestLoadConfigRejectsUnknownFields(t *testing.T) {
 	content := `

@@ -33,6 +33,10 @@ func (s *Server) Run(parent context.Context) error {
 	defer close(s.runDone)
 	defer cancel()
 
+	if err := s.initializeDBFn(runCtx); err != nil {
+		return fmt.Errorf("initialize server dependencies: %w", err)
+	}
+
 	s.logger.Info("starting Magnetar server",
 		"grpc_address", s.config.GRPC.Address,
 		"http_enabled", s.config.HTTP.Enabled,
@@ -94,6 +98,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 				return
 			}
 		}
+
+		if s.db != nil {
+			s.db.Close()
+		}
+		s.logger.Info("Postgres connection pool closed")
 
 		// TODO(M1): Close initialized resources here.
 		//

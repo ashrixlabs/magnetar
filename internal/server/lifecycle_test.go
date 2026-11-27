@@ -1,4 +1,3 @@
-
 package server
 
 import (
@@ -18,8 +17,13 @@ func newTestServer(t *testing.T) *Server {
 	)
 
 	srv, err := NewServer(validTestConfig(), logger)
+
 	if err != nil {
 		t.Fatalf("NewServer failed: %v", err)
+	}
+
+	srv.initializeDBFn = func(ctx context.Context) error {
+		return nil
 	}
 
 	return srv
@@ -49,7 +53,6 @@ func TestServerRunStopsOnContextCancellation(t *testing.T) {
 	}
 }
 
-
 func TestServerRunCannotStartTwice(t *testing.T) {
 	srv := newTestServer(t)
 
@@ -70,7 +73,6 @@ func TestServerRunCannotStartTwice(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
-
 
 func TestServerShutdownIsIdempotent(t *testing.T) {
 	srv := newTestServer(t)
@@ -104,7 +106,6 @@ func TestServerCannotRunAfterShutdown(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
-
 
 func TestShutdownCancelsRunningServer(t *testing.T) {
 	srv := newTestServer(t)

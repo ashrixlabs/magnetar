@@ -16,8 +16,8 @@ var (
 )
 
 type Config struct {
-	Level      string
-	Compress   bool
+	Level    string
+	Compress bool
 }
 
 // ElegantConsoleHandler is a custom slog.Handler that outputs colored, readable log entries.
@@ -111,8 +111,6 @@ func (h *ElegantConsoleHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 func (h *ElegantConsoleHandler) WithGroup(name string) slog.Handler {
 	return h
 }
-
-
 
 func Init(levelCfg string) error {
 	level := getSlogLevel(levelCfg)
