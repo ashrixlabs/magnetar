@@ -26,6 +26,10 @@ func newTestServer(t *testing.T) *Server {
 		return nil
 	}
 
+	srv.initializeStorageFn = func(ctx context.Context) error {
+		return nil
+	}
+
 	return srv
 }
 

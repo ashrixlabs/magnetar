@@ -16,11 +16,14 @@ database:
 
   
 storage:
-  endpoint: ""
+  endpoint: "http://localhost:9000"
   bucket: "magnetar-content"
   region: "us-east-1"
-  access_key_id: ""
-  secret_access_key: ""
+  access_key_id: "admin"
+  secret_access_key: "password123"
+  use_path_style: true
+  multipart_part_size: 16777216
+  multipart_concurrency: 1
 
 ingestion:
   max_concurrent_chunks: 5

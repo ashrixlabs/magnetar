@@ -43,11 +43,14 @@ type DatabaseConfig struct {
 }
 
 type StorageConfig struct {
-	Endpoint        string `yaml:"endpoint"`
-	Bucket          string `yaml:"bucket"`
-	Region          string `yaml:"region"`
-	AccessKeyID     string `yaml:"access_key_id"`
-	SecretAccessKey string `yaml:"secret_access_key"`
+	Endpoint             string `yaml:"endpoint"`
+	Bucket               string `yaml:"bucket"`
+	Region               string `yaml:"region"`
+	AccessKeyID          string `yaml:"access_key_id"`
+	SecretAccessKey      string `yaml:"secret_access_key"`
+	UsePathStyle         bool   `yaml:"use_path_style"`
+	MultipartPartSize    int64  `yaml:"multipart_part_size"`
+	MultipartConcurrency int    `yaml:"multipart_concurrency"`
 }
 
 type IngestionConfig struct {
@@ -110,6 +113,14 @@ func DefaultConfig() Config {
 			MaxConcurrentFinalizations: 2,
 			PromotionWorkers:           3,
 			PromotionQueueSize:         30,
+		},
+		Storage: StorageConfig{
+			Endpoint:             "",
+			Bucket:               "",
+			Region:               "us-east-1",
+			UsePathStyle:         false,
+			MultipartPartSize:    16 * 1024 * 1024,
+			MultipartConcurrency: 1,
 		},
 		Background: BackgroundConfig{
 			RecoveryInterval: Duration(30 * time.Second),
@@ -207,17 +218,24 @@ func (c Config) Validate() error {
 	}
 
 	if strings.TrimSpace(c.Storage.Bucket) == "" {
-		return fmt.Errorf("storage.bucket is required")
+		return fmt.Errorf("storage bucket is required")
 	}
 
 	if strings.TrimSpace(c.Storage.Region) == "" {
-		return fmt.Errorf("storage.region is required")
+		return fmt.Errorf("storage region is required")
 	}
 
-	if (c.Storage.AccessKeyID == "") != (c.Storage.SecretAccessKey == "") {
-		return fmt.Errorf(
-			"storage.access_key_id and storage.secret_access_key must be provided together",
-		)
+	if (c.Storage.AccessKeyID == "") !=
+		(c.Storage.SecretAccessKey == "") {
+		return fmt.Errorf("storage access key and secret key must be provided together")
+	}
+
+	if c.Storage.MultipartPartSize < 5*1024*1024 {
+		return fmt.Errorf("storage multipart_part_size must be at least 5 MiB")
+	}
+
+	if c.Storage.MultipartConcurrency <= 0 {
+		return fmt.Errorf("storage multipart_concurrency must be positive")
 	}
 
 	if c.Ingestion.MaxConcurrentChunks <= 0 {

@@ -37,6 +37,12 @@ func (s *Server) Run(parent context.Context) error {
 		return fmt.Errorf("initialize server dependencies: %w", err)
 	}
 
+	if err := s.initializeStorageFn(runCtx); err != nil {
+		return fmt.Errorf("initialize server dependencies: %w", err)
+	}
+
+	
+
 	s.logger.Info("starting Magnetar server",
 		"grpc_address", s.config.GRPC.Address,
 		"http_enabled", s.config.HTTP.Enabled,

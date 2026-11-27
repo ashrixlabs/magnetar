@@ -8,6 +8,7 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/database"
 	"github.com/ashrixlabs/magnetar/internal/repository"
+	storageS3 "github.com/ashrixlabs/magnetar/internal/storage/s3"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -33,10 +34,12 @@ type Server struct {
 
 	db           *pgxpool.Pool
 	repositories *repository.Repositories
-
 	initializeDBFn func(context.Context) error
 
-	// storage ObjectStorage
+
+	storage *storageS3.Store
+	initializeStorageFn func(context.Context) error
+
 	//
 	// Future application services:
 	//
@@ -75,12 +78,13 @@ func NewServer(cfg Config, logger *slog.Logger) (*Server, error) {
 		shutdownDone: make(chan struct{}),
 	}
 
-	srv.initializeDBFn = srv.initialize
+	srv.initializeDBFn = srv.initializeDB
+	srv.initializeStorageFn = srv.initializeStorage
 
 	return srv, nil
 }
 
-func (s *Server) initialize(ctx context.Context) error {
+func (s *Server) initializeDB(ctx context.Context) error {
 	db, err := database.Open(ctx, database.Config{
 		DSN:             s.config.Database.DSN,
 		MaxOpenConns:    s.config.Database.MaxOpenConns,
@@ -115,6 +119,38 @@ func (s *Server) initialize(ctx context.Context) error {
 
 	s.logger.Info("PostgreSQL initialized")
 	s.logger.Info("database migrations applied")
+
+	return nil
+}
+
+func (s *Server) initializeStorage(ctx context.Context) error {
+	s3Client, err := storageS3.NewClient(ctx, storageS3.Config{
+		Endpoint:             s.config.Storage.Endpoint,
+		Bucket:               s.config.Storage.Bucket,
+		Region:               s.config.Storage.Region,
+		AccessKeyID:          s.config.Storage.AccessKeyID,
+		SecretAccessKey:      s.config.Storage.SecretAccessKey,
+		UsePathStyle:         s.config.Storage.UsePathStyle,
+		MultipartPartSize:    s.config.Storage.MultipartPartSize,
+		MultipartConcurrency: s.config.Storage.MultipartConcurrency,
+	})
+
+	if err != nil {
+		return fmt.Errorf("initialize object storage client: %w", err)
+	}
+
+	if err := s3Client.CheckBucket(ctx); err != nil {
+		return fmt.Errorf("validate object storage bucket: %w", err)
+	}
+
+	objectStore, err := storageS3.NewStore(s3Client)
+	if err != nil {
+		return fmt.Errorf("initialize object storage: %w", err)
+	}
+
+	s.storage = objectStore
+
+	s.logger.Info("Object Storage initialized")
 
 	return nil
 }
