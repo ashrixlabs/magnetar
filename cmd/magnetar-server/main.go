@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -71,20 +72,11 @@ func run() error {
 	shutdownErr := srv.Shutdown(shutdownCtx)
 
 	if runErr != nil && shutdownErr != nil {
-		return fmt.Errorf(
-			"server runtime failed: %w; shutdown failed: %v",
-			runErr,
-			shutdownErr,
-		)
-	}
-
-	if runErr != nil {
-		return fmt.Errorf("server runtime: %w", runErr)
-	}
-
-	if shutdownErr != nil {
-		return fmt.Errorf("server shutdown: %w", shutdownErr)
-	}
+    return errors.Join(
+        fmt.Errorf("server runtime: %w", runErr),
+        fmt.Errorf("server shutdown: %w", shutdownErr),
+    )
+}
 
 	return nil
 }

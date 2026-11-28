@@ -1,0 +1,286 @@
+package grpc_test
+
+import (
+	"context"
+	"log/slog"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/auth"
+	"github.com/ashrixlabs/magnetar/internal/repository"
+	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
+	pb "github.com/ashrixlabs/magnetar/proto/gen"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+)
+
+const bufSize = 1024 * 1024
+
+type testGRPCServer struct {
+	server     *grpcTransport.Server
+	conn       *grpc.ClientConn
+	credential string
+}
+
+// fakeAgentAuthenticator implements interceptors.AgentAuthenticator.
+type fakeAgentAuthenticator struct {
+	agent             repository.Agent
+	err               error
+	credentialForTest string
+}
+
+func (f *fakeAgentAuthenticator) GetByCredentialHash(
+	_ context.Context,
+	hash string,
+) (repository.Agent, error) {
+	expectedHash, err := auth.CredentialHash(f.credentialForTest)
+	if err != nil {
+		return repository.Agent{}, err
+	}
+
+	if hash != string(expectedHash) {
+		return repository.Agent{}, repository.ErrNotFound
+	}
+
+	return f.agent, f.err
+}
+
+// Test-only credential used by the fake authenticator.
+var _ = (*fakeAgentAuthenticator)(nil)
+
+func newTestGRPCServer(t *testing.T) *testGRPCServer {
+	t.Helper()
+
+	issued, err := auth.GenerateCredential()
+	if err != nil {
+		t.Fatalf("generate test credential: %v", err)
+	}
+
+	authenticator := &fakeAgentAuthenticator{
+		agent: repository.Agent{
+			ID:     "test-agent-id",
+			Name:   "test-agent",
+			Status: repository.AgentStatusActive,
+		},
+		credentialForTest: issued.Plaintext,
+	}
+	// authenticator.credentialForTest = issued.Plaintext
+
+	listener := bufconn.Listen(bufSize)
+
+	server := grpcTransport.New(slog.Default(), authenticator)
+
+	serveErr := make(chan error, 1)
+
+	go func() {
+		serveErr <- server.Serve(listener)
+	}()
+
+	conn, err := grpc.NewClient(
+		"passthrough:///bufnet",
+		grpc.WithContextDialer(func(
+			ctx context.Context,
+			address string,
+		) (net.Conn, error) {
+			return listener.DialContext(ctx)
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		server.Stop()
+		t.Fatalf("create gRPC client: %v", err)
+	}
+
+	testServer := &testGRPCServer{
+		server:     server,
+		conn:       conn,
+		credential: issued.Plaintext,
+	}
+
+	t.Cleanup(func() {
+		_ = conn.Close()
+		server.Stop()
+
+		select {
+		case <-serveErr:
+		case <-time.After(5 * time.Second):
+			t.Error("gRPC Serve did not return after Stop")
+		}
+	})
+
+	return testServer
+}
+
+func authenticatedContext(ctx context.Context, credential string) context.Context {
+	return metadata.AppendToOutgoingContext(
+		ctx,
+		"authorization",
+		"Bearer "+credential,
+	)
+}
+
+func TestGRPCServer_RejectsUnauthenticatedRequest(t *testing.T) {
+	testServer := newTestGRPCServer(t)
+
+	client := pb.NewManagementServiceClient(testServer.conn)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := client.Heartbeat(ctx,&pb.HeartbeatRequest{})
+
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf(
+			"expected Unauthenticated, got %v",
+			err,
+		)
+	}
+}
+
+func TestGRPCServer_ManagementServiceRegistered(t *testing.T) {
+	testServer := newTestGRPCServer(t)
+
+	client := pb.NewManagementServiceClient(testServer.conn)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	ctx = authenticatedContext(ctx, testServer.credential)
+
+	var header metadata.MD
+
+	_, err := client.Heartbeat(
+		ctx,
+		&pb.HeartbeatRequest{
+			AgentVersion: "0.1.0",
+		},
+		grpc.Header(&header),
+	)
+
+	if status.Code(err) != codes.Unimplemented {
+		t.Fatalf(
+			"expected Unimplemented from stub handler, got %v",
+			err,
+		)
+	}
+
+	requestIDs := header.Get("x-request-id")
+	if len(requestIDs) != 1 || requestIDs[0] == "" {
+		t.Fatalf(
+			"expected x-request-id response header, got %v",
+			header,
+		)
+	}
+}
+
+func TestGRPCServer_IngestionServiceRegistered(t *testing.T) {
+	testServer := newTestGRPCServer(t)
+
+	client := pb.NewIngestionServiceClient(testServer.conn)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	ctx = authenticatedContext(ctx, testServer.credential)
+
+	var header metadata.MD
+
+	_, err := client.OpenOrResumeUpload(
+		ctx,
+		&pb.OpenOrResumeUploadRequest{
+			SourceId:              "test-source",
+			RelativePath:          "documents/example.pdf",
+			ObservationGeneration: 1,
+			FileSize:              100,
+			Sha256:                make([]byte, 32),
+			ChunkSize:             1024,
+		},
+		grpc.Header(&header),
+	)
+
+	if status.Code(err) != codes.Unimplemented {
+		t.Fatalf(
+			"expected Unimplemented from stub handler, got %v",
+			err,
+		)
+	}
+
+	requestIDs := header.Get("x-request-id")
+	if len(requestIDs) != 1 || requestIDs[0] == "" {
+		t.Fatalf(
+			"expected x-request-id response header, got %v",
+			header,
+		)
+	}
+}
+
+func TestGRPCServer_RequestIDsAreUniqueAcrossRPCs(t *testing.T) {
+	testServer := newTestGRPCServer(t)
+
+	client := pb.NewManagementServiceClient(testServer.conn)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	ctx = authenticatedContext(ctx, testServer.credential)
+
+	var firstHeader metadata.MD
+
+	_, _ = client.Heartbeat(
+		ctx,
+		&pb.HeartbeatRequest{},
+		grpc.Header(&firstHeader),
+	)
+
+	var secondHeader metadata.MD
+
+	_, _ = client.Heartbeat(
+		ctx,
+		&pb.HeartbeatRequest{},
+		grpc.Header(&secondHeader),
+	)
+
+	firstIDs := firstHeader.Get("x-request-id")
+	secondIDs := secondHeader.Get("x-request-id")
+
+	if len(firstIDs) != 1 || len(secondIDs) != 1 {
+		t.Fatalf(
+			"expected request IDs in both responses; first=%v second=%v",
+			firstHeader,
+			secondHeader,
+		)
+	}
+
+	if firstIDs[0] == secondIDs[0] {
+		t.Fatal("expected different request IDs for separate RPCs")
+	}
+}
+
+func TestGRPCServer_GracefulStop(t *testing.T) {
+	testServer := newTestGRPCServer(t)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	if err := testServer.server.GracefulStop(ctx); err != nil {
+		t.Fatalf("graceful stop failed: %v", err)
+	}
+}

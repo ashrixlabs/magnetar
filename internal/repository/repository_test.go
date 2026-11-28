@@ -96,12 +96,12 @@ func TestRepositoriesIntegration(t *testing.T) {
 		)
 	})
 
+	
 	// Agent persistence.
 	err = repos.Agents.Create(ctx, CreateAgentParams{
 		ID:             agentID.String(),
 		Name:           "integration-agent",
-		CredentialHash: hash,
-	})
+	}, hash)
 
 	if err != nil {
 		t.Fatalf("create agent: %v", err)

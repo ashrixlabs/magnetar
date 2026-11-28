@@ -5,15 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type AgentRepo struct {
 	db *pgxpool.Pool
 }
 
-func (r *AgentRepo) Create(ctx context.Context, params CreateAgentParams) error {
+func (r *AgentRepo) Create(ctx context.Context, params CreateAgentParams, credentialHash string) error {
 	const query = `
 		INSERT INTO agents (
 			id, name, credential_hash
@@ -25,7 +27,7 @@ func (r *AgentRepo) Create(ctx context.Context, params CreateAgentParams) error 
 		query,
 		params.ID,
 		params.Name,
-		params.CredentialHash,
+		credentialHash,
 	)
 	if err != nil {
 		return fmt.Errorf("create agent: %w", err)
@@ -71,7 +73,7 @@ func (r *AgentRepo) get(ctx context.Context, query string, args ...any) (Agent, 
 		&agent.CreatedAt,
 		&agent.UpdatedAt,
 	)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return Agent{}, ErrNotFound
 	}
 	if err != nil {

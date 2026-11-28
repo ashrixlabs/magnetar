@@ -89,7 +89,6 @@ type IngestedVersion struct {
 type CreateAgentParams struct {
 	ID             string
 	Name           string
-	CredentialHash string
 }
 
 type CreateSourceParams struct {
@@ -132,7 +131,7 @@ type CommitVersionParams struct {
 }
 
 type AgentRepository interface {
-	Create(ctx context.Context, params CreateAgentParams) error
+	Create(ctx context.Context, params CreateAgentParams, credentialHash string) error
 	GetByID(ctx context.Context, id string) (Agent, error)
 	GetByCredentialHash(ctx context.Context, hash string) (Agent, error)
 	UpdateLastSeen(ctx context.Context, id string, at time.Time) error

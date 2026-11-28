@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package proto;
+
+option go_package = "github.com/ashrixlabs/magnetar/proto;proto";
+
+import "google/protobuf/timestamp.proto";
+
+service IngestionService {
+  rpc OpenOrResumeUpload(OpenOrResumeUploadRequest)
+      returns (OpenOrResumeUploadResponse);
+
+  rpc UploadChunk(UploadChunkRequest)
+      returns (UploadChunkResponse);
+
+  rpc FinalizeUpload(FinalizeUploadRequest)
+      returns (FinalizeUploadResponse);
+}
+
+message OpenOrResumeUploadRequest {
+  string source_id = 1;
+  string relative_path = 2;
+
+  uint64 observation_generation = 3;
+
+  uint64 file_size = 4;
+
+  // SHA-256 digest: exactly 32 bytes.
+  bytes sha256 = 5;
+
+  uint32 chunk_size = 6;
+}
+
+message OpenOrResumeUploadResponse {
+  string upload_session_id = 1;
+
+  uint64 durable_offset = 2;
+
+  uint32 chunk_size = 3;
+
+  UploadState state = 4;
+}
+
+message UploadChunkRequest {
+  string upload_session_id = 1;
+
+  uint64 offset = 2;
+
+  bytes data = 3;
+}
+
+message UploadChunkResponse {
+  uint64 durable_offset = 1;
+}
+
+message FinalizeUploadRequest {
+  string upload_session_id = 1;
+}
+
+message FinalizeUploadResponse {
+  string version_id = 1;
+
+  bytes sha256 = 2;
+
+  uint64 file_size = 3;
+
+  google.protobuf.Timestamp committed_at = 4;
+}
+
+enum UploadState {
+  UPLOAD_STATE_UNSPECIFIED = 0;
+
+  UPLOAD_STATE_UPLOADING = 1;
+
+  UPLOAD_STATE_STAGED = 2;
+
+  UPLOAD_STATE_VERIFIED = 3;
+
+  UPLOAD_STATE_PROMOTING = 4;
+
+  UPLOAD_STATE_COMMITTED = 5;
+
+  UPLOAD_STATE_FAILED = 6;
+
+  UPLOAD_STATE_EXPIRED = 7;
+}

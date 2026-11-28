@@ -186,7 +186,7 @@ func (c Config) Validate() error {
 	}
 
 	if strings.TrimSpace(c.Database.DSN) == "" {
-		return fmt.Errorf("database DSN is required")
+		return fmt.Errorf("database.dsn is required")
 	}
 
 	if c.Database.MaxOpenConns <= 0 {
@@ -218,11 +218,11 @@ func (c Config) Validate() error {
 	}
 
 	if strings.TrimSpace(c.Storage.Bucket) == "" {
-		return fmt.Errorf("storage bucket is required")
+		return fmt.Errorf("storage.bucket is required")
 	}
 
 	if strings.TrimSpace(c.Storage.Region) == "" {
-		return fmt.Errorf("storage region is required")
+		return fmt.Errorf("storage.region is required")
 	}
 
 	if (c.Storage.AccessKeyID == "") !=

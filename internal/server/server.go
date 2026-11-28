@@ -2,20 +2,19 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sync"
 
 	"github.com/ashrixlabs/magnetar/internal/database"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	storageS3 "github.com/ashrixlabs/magnetar/internal/storage/s3"
+	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Server represents the Magnetar server application.
-//
-// It owns the lifecycle of the components initialized by the
-// composition root.
 type Server struct {
 	config Config
 	logger *slog.Logger
@@ -28,7 +27,6 @@ type Server struct {
 	runCancel context.CancelFunc
 	runDone   chan struct{}
 
-	shutdownOnce sync.Once
 	shutdownDone chan struct{}
 	shutdownErr  error
 
@@ -40,35 +38,24 @@ type Server struct {
 	storage *storageS3.Store
 	initializeStorageFn func(context.Context) error
 
-	//
-	// Future application services:
-	//
 	// management *management.Service
 	// ingestion  *ingestion.Service
-	//
-	// Future transports:
-	//
-	// grpcServer *grpcTransport.Server
+
+	grpcServer *grpcTransport.Server
+	listenFn func(network, address string) (net.Listener, error)
 	// httpServer *httpTransport.Server
-	//
-	// Future background components:
-	//
+	initializeTransportsFn func() error
+	
+
 	// promotion *promotion.Service
 	// recovery  *background.Recovery
 	// cleanup   *background.Cleanup
 }
 
-// NewServer constructs the Magnetar server.
-//
-// Infrastructure initialization and dependency wiring will be added
-// incrementally in subsequent milestones.
+
 func NewServer(cfg Config, logger *slog.Logger) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
-	}
-
-	if logger == nil {
-		logger = slog.Default()
 	}
 
 	srv := &Server{
@@ -80,6 +67,8 @@ func NewServer(cfg Config, logger *slog.Logger) (*Server, error) {
 
 	srv.initializeDBFn = srv.initializeDB
 	srv.initializeStorageFn = srv.initializeStorage
+	srv.initializeTransportsFn = srv.initializeTransports
+	srv.listenFn = net.Listen
 
 	return srv, nil
 }
@@ -151,6 +140,22 @@ func (s *Server) initializeStorage(ctx context.Context) error {
 	s.storage = objectStore
 
 	s.logger.Info("Object Storage initialized")
+
+	return nil
+}
+
+
+func (s *Server) initializeTransports() error {
+	if s.repositories == nil {
+		return errors.New("repositories not initialized")
+	}
+
+	s.grpcServer = grpcTransport.New(
+		s.logger,
+		s.repositories.Agents,
+	)
+
+	// Http Management Server
 
 	return nil
 }

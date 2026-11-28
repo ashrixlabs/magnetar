@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package proto;
+
+option go_package = "github.com/ashrixlabs/magnetar/proto;proto";
+
+message AgentHealth {
+  uint64 files_discovered = 1;
+  uint64 files_pending = 2;
+  uint64 files_uploaded = 3;
+  uint64 files_failed = 4;
+
+  uint64 bytes_uploaded = 5;
+
+  string last_error = 6;
+}

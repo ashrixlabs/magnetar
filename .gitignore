@@ -8,6 +8,7 @@ tmp/
 *.prof
 .vscode/
 cmd/*/docs
+web/
 *.db
 *.sqlite
 *.sqlite3
