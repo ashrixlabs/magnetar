@@ -34,23 +34,6 @@ func (s *Server) Run(parent context.Context) error {
 	defer close(s.runDone)
 	defer cancel()
 
-	if err := s.initializeDBFn(runCtx); err != nil {
-		return fmt.Errorf("initialize db dependencies: %w", err)
-	}
-
-	if err := s.initializeStorageFn(runCtx); err != nil {
-		return fmt.Errorf("initialize storage dependencies: %w", err)
-	}
-
-	if err := s.initializeTransportsFn(); err != nil {
-		return fmt.Errorf("initialize transports: %w", err)
-	}
-
-	listener, err := s.listenFn("tcp", s.config.GRPC.Address)
-	if err != nil {
-		return fmt.Errorf("listen grpc: %w", err)
-	}
-
 	s.logger.Info("starting Magnetar server",
 		"grpc_address", s.config.GRPC.Address,
 		"http_enabled", s.config.HTTP.Enabled,
@@ -59,6 +42,11 @@ func (s *Server) Run(parent context.Context) error {
 	// 1. Start promotion workers.
 	// 2. Start recovery and cleanup loops.
 	// 3. Start the gRPC listener.
+
+	listener, err := s.listenFn("tcp", s.config.GRPC.Address)
+	if err != nil {
+		return fmt.Errorf("listen grpc: %w", err)
+	}
 
 	serveErr := make(chan error, 1)
 

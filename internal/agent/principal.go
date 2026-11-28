@@ -1,12 +1,9 @@
-
-package auth
+package agent
 
 import (
 	"context"
-	"errors"
 )
 
-var ErrPrincipalNotFound = errors.New("authenticated principal not found")
 
 type Principal struct {
 	AgentID string

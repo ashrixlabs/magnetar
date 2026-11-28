@@ -1,82 +1,49 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
-	"log/slog"
 	"os"
-	"os/signal"
-	"syscall"
-	"time"
-
-	"github.com/ashrixlabs/magnetar/internal/logger"
-	"github.com/ashrixlabs/magnetar/internal/server"
 )
 
 func main() {
-	if err := run(); err != nil {
-		slog.Error("Magnetar server exited with an error", "error", err)
-		os.Exit(1)
+	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(2)
 	}
 }
 
-func run() error {
-	configPath := flag.String(
-		"config",
-		"configs/magnetar.yaml",
-		"path to Magnetar server configuration",
-	)
-	flag.Parse()
-
-	// Load and validate configuration.
-	cfg, err := server.LoadConfig(*configPath)
-	if err != nil {
-		return fmt.Errorf("load configuration: %w", err)
+func run(args []string) error {
+	if len(args) == 0 {
+		printUsage()
+		return errors.New("subcommand required")
 	}
 
-	// Initialize structured logging.
-	if err := logger.Init("INFO"); err != nil {
-		return fmt.Errorf("logger error: %w", err)
+	switch args[0] {
+	case "create-agent":
+		return runCreateAgent(args[1:])
+	case "rotate-agent":
+		return runRotateAgent(args[1:])
+	case "start":
+		return runServer(args[1:])
+	case "help", "-h", "--help":
+		printUsage()
+		return nil
+	default:
+		printUsage()
+		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
-
-	logger := logger.App
-
-	// Construct the application.
-	srv, err := server.NewServer(cfg, logger)
-	if err != nil {
-		return fmt.Errorf("construct server: %w", err)
-	}
-
-	// Handle operating-system termination signals.
-	ctx, stop := signal.NotifyContext(
-		context.Background(),
-		os.Interrupt,
-		syscall.SIGTERM,
-	)
-	defer stop()
-
-	logger.Info("Magnetar server process initialized")
-
-	// Run blocks until cancellation or a runtime failure.
-	runErr := srv.Run(ctx)
-
-	// Allow a bounded period for graceful shutdown.
-	shutdownCtx, cancel := context.WithTimeout(
-		context.Background(),
-		30*time.Second,
-	)
-	defer cancel()
-
-	shutdownErr := srv.Shutdown(shutdownCtx)
-
-	if runErr != nil && shutdownErr != nil {
-    return errors.Join(
-        fmt.Errorf("server runtime: %w", runErr),
-        fmt.Errorf("server shutdown: %w", shutdownErr),
-    )
 }
 
-	return nil
+func printUsage() {
+	fmt.Fprintln(os.Stderr, `usage: magnetar-server <subcommand> [flags] [args]
+subcommands:
+	start Start the server (--config)
+	create-agent  Create and generate an agent (--config, --name)
+	rotate-agent  Rotate the credential of an agent (--config, --id)
+	`)
 }

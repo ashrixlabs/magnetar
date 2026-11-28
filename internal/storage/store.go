@@ -1,4 +1,4 @@
-package s3
+package storage
 
 import (
 	"context"
@@ -7,12 +7,27 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
-	"github.com/ashrixlabs/magnetar/internal/storage"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	s3client "github.com/aws/aws-sdk-go-v2/service/s3"
 )
+
+type ObjectInfo struct {
+	Key          string
+	Size         int64
+	SHA256       string
+	LastModified time.Time
+	ETag         string
+}
+
+type PutOptions struct {
+	Size   int64
+	SHA256 string
+}
+
+var ErrObjectNotFound = errors.New("object not found")
 
 type Store struct {
 	client *Client
@@ -30,26 +45,26 @@ func NewStore(client *Client) (*Store, error) {
 	return &Store{client: client}, nil
 }
 
-func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts storage.PutOptions) (storage.ObjectInfo, error) {
+func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts PutOptions) (ObjectInfo, error) {
 	if ctx == nil {
-		return storage.ObjectInfo{}, errors.New("context cannot be nil")
+		return ObjectInfo{}, errors.New("context cannot be nil")
 	}
 	if key == "" {
-		return storage.ObjectInfo{}, errors.New("object key is required")
+		return ObjectInfo{}, errors.New("object key is required")
 	}
 	if body == nil {
-		return storage.ObjectInfo{}, errors.New("object body is required")
+		return ObjectInfo{}, errors.New("object body is required")
 	}
 	if opts.Size < 0 {
-		return storage.ObjectInfo{}, errors.New("object size cannot be negative")
+		return ObjectInfo{}, errors.New("object size cannot be negative")
 	}
 
 	if len(opts.SHA256) != 64 {
-		return storage.ObjectInfo{}, errors.New("SHA-256 must be a 64-character hexadecimal digest")
+		return ObjectInfo{}, errors.New("SHA-256 must be a 64-character hexadecimal digest")
 	}
 
 	if _, err := hex.DecodeString(opts.SHA256); err != nil {
-		return storage.ObjectInfo{}, errors.New("invalid SHA-256 digest")
+		return ObjectInfo{}, errors.New("invalid SHA-256 digest")
 	}
 
 	digest := strings.ToLower(opts.SHA256)
@@ -71,16 +86,16 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts storag
 		},
 	})
 	if err != nil {
-		return storage.ObjectInfo{}, fmt.Errorf("upload object %q: %w", key, err)
+		return ObjectInfo{}, fmt.Errorf("upload object %q: %w", key, err)
 	}
 
 	info, err := s.Head(ctx, key)
 	if err != nil {
-		return storage.ObjectInfo{}, fmt.Errorf("verify uploaded object %q: %w", key, err)
+		return ObjectInfo{}, fmt.Errorf("verify uploaded object %q: %w", key, err)
 	}
 
 	if info.Size != opts.Size || info.SHA256 != digest {
-		return storage.ObjectInfo{}, fmt.Errorf(
+		return ObjectInfo{}, fmt.Errorf(
 			"uploaded object verification failed: expected size=%d sha256=%s, got size=%d sha256=%s",
 			opts.Size,
 			digest,
@@ -92,9 +107,9 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts storag
 	return info, nil
 }
 
-func (s *Store) Head(ctx context.Context, key string) (storage.ObjectInfo, error) {
+func (s *Store) Head(ctx context.Context, key string) (ObjectInfo, error) {
 	if key == "" {
-		return storage.ObjectInfo{}, errors.New("object key is required")
+		return ObjectInfo{}, errors.New("object key is required")
 	}
 
 	output, err := s.client.API.HeadObject(ctx, &s3client.HeadObjectInput{
@@ -103,14 +118,14 @@ func (s *Store) Head(ctx context.Context, key string) (storage.ObjectInfo, error
 	})
 	if err != nil {
 		if isNotFound(err) {
-			return storage.ObjectInfo{}, fmt.Errorf(
-				"%w: %s", storage.ErrObjectNotFound, key,
+			return ObjectInfo{}, fmt.Errorf(
+				"%w: %s", ErrObjectNotFound, key,
 			)
 		}
-		return storage.ObjectInfo{}, fmt.Errorf("head object %q: %w", key, err)
+		return ObjectInfo{}, fmt.Errorf("head object %q: %w", key, err)
 	}
 
-	info := storage.ObjectInfo{
+	info := ObjectInfo{
 		Key:  key,
 		ETag: aws.ToString(output.ETag),
 	}
@@ -141,7 +156,7 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	})
 	if err != nil {
 		if isNotFound(err) {
-			return nil, fmt.Errorf("%w: %s", storage.ErrObjectNotFound, key)
+			return nil, fmt.Errorf("%w: %s", ErrObjectNotFound, key)
 		}
 		return nil, fmt.Errorf("get object %q: %w", key, err)
 	}
@@ -176,5 +191,3 @@ func isNotFound(err error) bool {
 
 	return false
 }
-
-var _ storage.Store = (*Store)(nil)

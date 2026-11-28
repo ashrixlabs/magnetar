@@ -3,7 +3,8 @@
 CREATE TABLE agents (
     id UUID PRIMARY KEY,
     name TEXT NOT NULL,
-    credential_hash TEXT NOT NULL UNIQUE,
+    credential_hash BYTEA NOT NULL UNIQUE,
+    credential_expires_at TIMESTAMPTZ,
     status TEXT NOT NULL DEFAULT 'ACTIVE',
     last_seen_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

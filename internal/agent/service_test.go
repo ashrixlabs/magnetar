@@ -1,17 +1,20 @@
-package auth
+package agent
 
 import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/config"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 )
 
 type fakeAgentRepository struct {
 	createdParams repository.CreateAgentParams
+	agents        []repository.Agent
 	createErr     error
 	createCalls   int
 }
@@ -19,25 +22,36 @@ type fakeAgentRepository struct {
 func (f *fakeAgentRepository) Create(
 	_ context.Context,
 	params repository.CreateAgentParams,
-	credentialHash string,
+	credentialHash []byte,
 ) error {
 	f.createCalls++
 	f.createdParams = params
+	f.agents = append(f.agents, repository.Agent{ID: params.ID, Name: params.Name, CredentialHash: credentialHash, CredentialExpiresAt: params.CredentialExpiresAt, Status: "ACTIVE"})
 	return f.createErr
 }
 
 func (f *fakeAgentRepository) GetByID(
-	context.Context,
-	string,
+	ctx context.Context,
+	id string,
 ) (repository.Agent, error) {
-	return repository.Agent{}, nil
+	for _, ag := range f.agents {
+		if ag.ID == id {
+			return ag, nil
+		}
+	}
+	return repository.Agent{}, repository.ErrNotFound
 }
 
 func (f *fakeAgentRepository) GetByCredentialHash(
-	context.Context,
-	string,
+	ctx context.Context,
+	hash []byte,
 ) (repository.Agent, error) {
-	return repository.Agent{}, nil
+	for _, ag := range f.agents {
+		if string(ag.CredentialHash) == string(hash) {
+			return ag, nil
+		}
+	}
+	return repository.Agent{}, repository.ErrNotFound
 }
 
 func (f *fakeAgentRepository) UpdateLastSeen(
@@ -55,13 +69,26 @@ func (f *fakeAgentRepository) SetStatus(
 ) error {
 	return nil
 }
+func (f *fakeAgentRepository) RotateCredential(
+	ctx context.Context,
+	repo repository.RotateAgentCredentialParams,
+) error {
+	for i := range f.agents {
+		if f.agents[i].ID == repo.ID {
+			f.agents[i].CredentialExpiresAt = time.Now().Add(29 * time.Second)
+			f.agents[i].CredentialHash = repo.CredentialHash
+			return nil
+		}
+	}
+	return errors.New("not found")
+}
 
 func TestCredentialIssuer_Create(t *testing.T) {
 	tests := []struct {
-		name        string
-		agentName   string
+		name          string
+		agentName     string
 		repositoryErr error
-		wantErr     bool
+		wantErr       bool
 	}{
 		{
 			name:      "successful creation",
@@ -86,9 +113,9 @@ func TestCredentialIssuer_Create(t *testing.T) {
 				createErr: tt.repositoryErr,
 			}
 
-			issuer := NewCredentialIssuer(repo)
+			issuer := NewAgentService(repo, config.DefaultConfig().Agent)
 
-			result, err := issuer.Create(context.Background(),tt.agentName)
+			result, err := issuer.Create(context.Background(), tt.agentName)
 
 			if tt.wantErr {
 				if err == nil {
@@ -148,8 +175,6 @@ func TestCredentialIssuer_Create(t *testing.T) {
 	}
 }
 
-
-
 func TestGenerateCredential(t *testing.T) {
 	credential, err := GenerateCredential()
 	if err != nil {
@@ -174,5 +199,80 @@ func TestGenerateCredential(t *testing.T) {
 
 	if !bytes.Equal(hash, credential.Hash) {
 		t.Fatal("generated hash does not match calculated hash")
+	}
+}
+func TestRotateReplacesCredential(t *testing.T) {
+	// Construct a fake repository and issuer.
+	repo := &fakeAgentRepository{}
+
+	issuer := NewAgentService(repo, config.DefaultConfig().Agent)
+
+	// Create an agent first.
+	created, err := issuer.Create(t.Context(), "office-edge-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	oldVerifier, err := CredentialHash(created.CredentialText)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	newCredential, err := issuer.Rotate(t.Context(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	newVerifier, err := CredentialHash(newCredential)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(oldVerifier) == string(newVerifier) {
+		t.Fatal("rotation must generate a new credential")
+	}
+
+	t.Log(oldVerifier)
+	t.Log(newVerifier)
+
+	if _, err := repo.GetByCredentialHash(t.Context(), oldVerifier); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("old credential should no longer resolve: %v", err)
+	}
+
+	agent, err := repo.GetByCredentialHash(t.Context(), newVerifier)
+	if err != nil {
+		t.Fatalf("new credential should resolve: %v", err)
+	}
+
+	if agent.ID != created.ID {
+		t.Fatal("rotation must preserve agent identity")
+	}
+}
+
+func TestGenerateUniqueCredential(t *testing.T) {
+	first, err := GenerateCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := GenerateCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if first.Plaintext == second.Plaintext {
+		t.Fatal("generated credentials should be unique")
+	}
+
+	if !strings.HasPrefix(first.Plaintext, credentialPrefix) {
+		t.Fatalf("unexpected credential prefix: %q", first.Plaintext)
+	}
+
+	if string(first.Hash) == "" {
+		t.Fatal("expected a verifier")
+	}
+
+	if first.Plaintext == string(first.Hash) {
+		t.Fatal("plaintext credential must not equal verifier")
 	}
 }

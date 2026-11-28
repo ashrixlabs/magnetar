@@ -15,12 +15,12 @@ type AgentRepo struct {
 	db *pgxpool.Pool
 }
 
-func (r *AgentRepo) Create(ctx context.Context, params CreateAgentParams, credentialHash string) error {
+func (r *AgentRepo) Create(ctx context.Context, params CreateAgentParams, credentialHash []byte) error {
 	const query = `
 		INSERT INTO agents (
-			id, name, credential_hash
+			id, name, credential_hash, credential_expires_at
 		)
-		VALUES ($1, $2, $3)
+		VALUES ($1, $2, $3, $4)
 	`
 	_, err := r.db.Exec(
 		ctx,
@@ -28,6 +28,7 @@ func (r *AgentRepo) Create(ctx context.Context, params CreateAgentParams, creden
 		params.ID,
 		params.Name,
 		credentialHash,
+		params.CredentialExpiresAt,
 	)
 	if err != nil {
 		return fmt.Errorf("create agent: %w", err)
@@ -39,7 +40,7 @@ func (r *AgentRepo) Create(ctx context.Context, params CreateAgentParams, creden
 func (r *AgentRepo) GetByID(ctx context.Context, id string) (Agent, error) {
 	const query = `
 		SELECT
-			id, name, credential_hash, status,
+			id, name, credential_hash,credential_expires_at, status,
 			last_seen_at, created_at, updated_at
 		FROM agents
 		WHERE id = $1
@@ -48,10 +49,10 @@ func (r *AgentRepo) GetByID(ctx context.Context, id string) (Agent, error) {
 	return r.get(ctx, query, id)
 }
 
-func (r *AgentRepo) GetByCredentialHash(ctx context.Context, hash string) (Agent, error) {
+func (r *AgentRepo) GetByCredentialHash(ctx context.Context, hash []byte) (Agent, error) {
 	const query = `
 		SELECT
-			id, name, credential_hash, status,
+			id, name, credential_hash, credential_expires_at, status,
 			last_seen_at, created_at, updated_at
 		FROM agents
 		WHERE credential_hash = $1
@@ -68,6 +69,7 @@ func (r *AgentRepo) get(ctx context.Context, query string, args ...any) (Agent, 
 		&agent.ID,
 		&agent.Name,
 		&agent.CredentialHash,
+		&agent.CredentialExpiresAt,
 		&status,
 		&lastSeen,
 		&agent.CreatedAt,
@@ -117,6 +119,21 @@ func (r *AgentRepo) SetStatus(ctx context.Context, id string, status AgentStatus
 	}
 
 	return affectedOne(result, "set agent status")
+}
+
+func (r *AgentRepo) RotateCredential(ctx context.Context, params RotateAgentCredentialParams) error {
+
+	result, err := r.db.Exec(ctx, `
+		UPDATE agents
+		SET credential_hash = $2, credential_expires_at = $3, updated_at = NOW()
+		WHERE id = $1 AND status = 'ACTIVE'
+	`, params.ID, params.CredentialHash, params.CredentialExpiresAt)
+
+	if err != nil {
+		return fmt.Errorf("rotate agent credential: %w", err)
+	}
+
+	return affectedOne(result, "rotate agent credential")
 }
 
 var _ AgentRepository = (*AgentRepo)(nil)

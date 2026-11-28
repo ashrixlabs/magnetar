@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ashrixlabs/magnetar/internal/auth"
+	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
@@ -35,11 +35,16 @@ type fakeAgentAuthenticator struct {
 	credentialForTest string
 }
 
+// GetAgentByCredentialHash implements [grpc.AgentAuthenticator].
+func (f *fakeAgentAuthenticator) GetAgentByCredentialHash(ctx context.Context, hash string) (repository.Agent, error) {
+	return f.GetByCredentialHash(ctx,hash)
+}
+
 func (f *fakeAgentAuthenticator) GetByCredentialHash(
 	_ context.Context,
 	hash string,
 ) (repository.Agent, error) {
-	expectedHash, err := auth.CredentialHash(f.credentialForTest)
+	expectedHash, err := agent.CredentialHash(f.credentialForTest)
 	if err != nil {
 		return repository.Agent{}, err
 	}
@@ -57,7 +62,7 @@ var _ = (*fakeAgentAuthenticator)(nil)
 func newTestGRPCServer(t *testing.T) *testGRPCServer {
 	t.Helper()
 
-	issued, err := auth.GenerateCredential()
+	issued, err := agent.GenerateCredential()
 	if err != nil {
 		t.Fatalf("generate test credential: %v", err)
 	}
@@ -67,6 +72,7 @@ func newTestGRPCServer(t *testing.T) *testGRPCServer {
 			ID:     "test-agent-id",
 			Name:   "test-agent",
 			Status: repository.AgentStatusActive,
+			CredentialExpiresAt: time.Now().Add(30 *time.Second),
 		},
 		credentialForTest: issued.Plaintext,
 	}
@@ -133,7 +139,7 @@ func TestGRPCServer_RejectsUnauthenticatedRequest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err := client.Heartbeat(ctx,&pb.HeartbeatRequest{})
+	_, err := client.Heartbeat(ctx, &pb.HeartbeatRequest{})
 
 	if status.Code(err) != codes.Unauthenticated {
 		t.Fatalf(

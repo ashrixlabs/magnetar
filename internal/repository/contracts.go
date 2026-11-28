@@ -25,7 +25,8 @@ const (
 type Agent struct {
 	ID             string
 	Name           string
-	CredentialHash string
+	CredentialHash []byte
+	CredentialExpiresAt time.Time
 	Status         AgentStatus
 	LastSeenAt     *time.Time
 	CreatedAt      time.Time
@@ -89,6 +90,13 @@ type IngestedVersion struct {
 type CreateAgentParams struct {
 	ID             string
 	Name           string
+	CredentialExpiresAt time.Time
+}
+
+type RotateAgentCredentialParams struct {
+	ID             string
+	CredentialHash           []byte
+	CredentialExpiresAt time.Time
 }
 
 type CreateSourceParams struct {
@@ -131,9 +139,10 @@ type CommitVersionParams struct {
 }
 
 type AgentRepository interface {
-	Create(ctx context.Context, params CreateAgentParams, credentialHash string) error
+	Create(ctx context.Context, params CreateAgentParams, credentialHash []byte) error
 	GetByID(ctx context.Context, id string) (Agent, error)
-	GetByCredentialHash(ctx context.Context, hash string) (Agent, error)
+	GetByCredentialHash(ctx context.Context, hash []byte) (Agent, error)
+	RotateCredential(ctx context.Context, params RotateAgentCredentialParams) error
 	UpdateLastSeen(ctx context.Context, id string, at time.Time) error
 	SetStatus(ctx context.Context, id string, status AgentStatus) error
 }

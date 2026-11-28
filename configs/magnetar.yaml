@@ -31,6 +31,9 @@ ingestion:
   promotion_workers: 3
   promotion_queue_size: 30
 
+agent:
+  credential_ttl: 2160h
+
 background:
   recovery_interval: "30s"
   cleanup_interval: "5m"

@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/ashrixlabs/magnetar/internal/auth"
+	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/repository"
+	"uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -252,14 +254,14 @@ type fakeAgentAuthenticator struct {
 	hash  string
 }
 
-func (f *fakeAgentAuthenticator) GetByCredentialHash(_ context.Context, hash string) (repository.Agent, error) {
+func (f *fakeAgentAuthenticator) GetAgentByCredentialHash(_ context.Context, hash string) (repository.Agent, error) {
 	f.calls++
 	f.hash = hash
 	return f.agent, f.err
 }
 
 func TestAuthenticationUnary(t *testing.T) {
-	issued, err := auth.GenerateCredential()
+	issued, err := agent.GenerateCredential()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,6 +282,7 @@ func TestAuthenticationUnary(t *testing.T) {
 			agent: repository.Agent{
 				ID:     "agent-123",
 				Status: repository.AgentStatusActive,
+				CredentialExpiresAt: time.Now().Add(30 * time.Second),
 			},
 			wantCode:      codes.OK,
 			wantHandler:   true,
@@ -345,7 +348,9 @@ func TestAuthenticationUnary(t *testing.T) {
 				err:   tt.repositoryErr,
 			}
 
-			interceptor := AuthenticationUnary(repo)
+			// service := agent.NewAgentService(repo)
+
+			interceptor := AuthenticationUnary(repo, time.Now)
 
 			ctx := context.Background()
 			if tt.authorization != nil {
@@ -372,7 +377,7 @@ func TestAuthenticationUnary(t *testing.T) {
 			) (any, error) {
 				handlerCalled = true
 
-				principal, err := auth.PrincipalFromContext(ctx)
+				principal, err := agent.PrincipalFromContext(ctx)
 				if err != nil {
 					t.Fatalf("principal missing from context: %v", err)
 				}
@@ -416,7 +421,7 @@ func TestAuthenticationUnary(t *testing.T) {
 			}
 
 			if tt.wantRepoCalls == 1 {
-				expectedHash, err := auth.CredentialHash(issued.Plaintext)
+				expectedHash, err := agent.CredentialHash(issued.Plaintext)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -427,4 +432,54 @@ func TestAuthenticationUnary(t *testing.T) {
 			}
 		})
 	}
+}
+
+
+func TestAuthenticationRejectsExpiredCredential(t *testing.T) {
+    issued, err := agent.GenerateCredential()
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+
+    agent := repository.Agent{
+        ID:                  uuid.New().String(),
+        Status:              repository.AgentStatusActive,
+        CredentialExpiresAt: now,
+    }
+
+    authenticator := &fakeAgentAuthenticator{
+        agent: agent,
+    }
+
+    interceptor := AuthenticationUnary(
+        authenticator,
+        func() time.Time { return now },
+    )
+
+    ctx := metadata.NewIncomingContext(
+        context.Background(),
+        metadata.Pairs("authorization", "Bearer "+issued.Plaintext),
+    )
+
+    handlerCalled := false
+
+    _, err = interceptor(
+        ctx,
+        nil,
+        &grpc.UnaryServerInfo{FullMethod: "/magnetar.IngestionService/UploadChunk"},
+        func(context.Context, any) (any, error) {
+            handlerCalled = true
+            return nil, nil
+        },
+    )
+
+    if status.Code(err) != codes.Unauthenticated {
+        t.Fatalf("expected Unauthenticated, got %v", status.Code(err))
+    }
+
+    if handlerCalled {
+        t.Fatal("handler must not execute for an expired credential")
+    }
 }

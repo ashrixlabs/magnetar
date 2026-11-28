@@ -1,4 +1,4 @@
-package s3
+package storage
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ashrixlabs/magnetar/internal/storage"
+	// "github.com/ashrixlabs/magnetar/internal/storage"
 )
 
 // export MAGNETAR_TEST_S3_ENDPOINT="http://localhost:9000"
@@ -60,7 +60,7 @@ func TestStoreIntegration(t *testing.T) {
 	digest := sha256.Sum256(body)
 	digestHex := hex.EncodeToString(digest[:])
 
-	key, err := storage.ObjectKey(digest[:])
+	key, err := ObjectKey(digest[:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestStoreIntegration(t *testing.T) {
 		_ = store.Delete(context.Background(), key)
 	})
 
-	info, err := store.Put(ctx, key, bytes.NewReader(body), storage.PutOptions{
+	info, err := store.Put(ctx, key, bytes.NewReader(body), PutOptions{
 		Size:   int64(len(body)),
 		SHA256: digestHex,
 	})

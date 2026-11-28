@@ -1,4 +1,4 @@
-package server
+package config
 
 import (
 	"fmt"
@@ -20,6 +20,7 @@ type Config struct {
 	Database   DatabaseConfig   `yaml:"database"`
 	Storage    StorageConfig    `yaml:"storage"`
 	Ingestion  IngestionConfig  `yaml:"ingestion"`
+	Agent      AgentConfig      `yaml:"agent"`
 	Background BackgroundConfig `yaml:"background"`
 }
 
@@ -58,6 +59,10 @@ type IngestionConfig struct {
 	MaxConcurrentFinalizations int `yaml:"max_concurrent_finalizations"`
 	PromotionWorkers           int `yaml:"promotion_workers"`
 	PromotionQueueSize         int `yaml:"promotion_queue_size"`
+}
+
+type AgentConfig struct {
+	CredentialTTL Duration `yaml:"credential_ttl"`
 }
 
 type BackgroundConfig struct {
@@ -121,6 +126,9 @@ func DefaultConfig() Config {
 			UsePathStyle:         false,
 			MultipartPartSize:    16 * 1024 * 1024,
 			MultipartConcurrency: 1,
+		},
+		Agent: AgentConfig{
+			CredentialTTL: Duration(2160 * time.Hour),
 		},
 		Background: BackgroundConfig{
 			RecoveryInterval: Duration(30 * time.Second),

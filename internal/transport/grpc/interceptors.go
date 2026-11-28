@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ashrixlabs/magnetar/internal/auth"
+	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -110,10 +110,13 @@ func RecoveryUnary(logger *slog.Logger) grpc.UnaryServerInterceptor {
 const authorizationHeader = "authorization"
 
 type AgentAuthenticator interface {
-	GetByCredentialHash(ctx context.Context, hash string) (repository.Agent, error)
+	GetAgentByCredentialHash(ctx context.Context, hash string) (repository.Agent, error)
 }
 
-func AuthenticationUnary(authenticator AgentAuthenticator) grpc.UnaryServerInterceptor {
+func AuthenticationUnary(authenticator AgentAuthenticator, now func() time.Time) grpc.UnaryServerInterceptor {
+	if now == nil {
+		now = time.Now
+	}
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		if authenticator == nil {
 			return nil, status.Error(
@@ -130,7 +133,7 @@ func AuthenticationUnary(authenticator AgentAuthenticator) grpc.UnaryServerInter
 			)
 		}
 
-		hash, err := auth.CredentialHash(credential)
+		hash, err := agent.CredentialHash(credential)
 		if err != nil {
 			return nil, status.Error(
 				codes.Unauthenticated,
@@ -138,7 +141,7 @@ func AuthenticationUnary(authenticator AgentAuthenticator) grpc.UnaryServerInter
 			)
 		}
 
-		agent, err := authenticator.GetByCredentialHash(ctx, string(hash))
+		agentbyHash, err := authenticator.GetAgentByCredentialHash(ctx, string(hash))
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
 				return nil, status.Error(
@@ -153,15 +156,19 @@ func AuthenticationUnary(authenticator AgentAuthenticator) grpc.UnaryServerInter
 			)
 		}
 
-		if agent.Status != repository.AgentStatusActive {
+		if agentbyHash.Status != repository.AgentStatusActive {
 			return nil, status.Error(
 				codes.Unauthenticated,
 				"invalid authentication credentials",
 			)
 		}
 
-		ctx = auth.ContextWithPrincipal(ctx, auth.Principal{
-			AgentID: agent.ID,
+		if !now().Before(agentbyHash.CredentialExpiresAt) {
+			return nil, status.Error(codes.Unauthenticated, "unauthenticated")
+		}
+
+		ctx = agent.ContextWithPrincipal(ctx, agent.Principal{
+			AgentID: agentbyHash.ID,
 		})
 
 		return handler(ctx, req)
@@ -169,24 +176,29 @@ func AuthenticationUnary(authenticator AgentAuthenticator) grpc.UnaryServerInter
 }
 
 func extractBearerCredential(ctx context.Context) (string, error) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return "", errors.New("missing request metadata")
-	}
+	values := metadata.ValueFromIncomingContext(ctx, "authorization")
 
-	values := md.Get(authorizationHeader)
 	if len(values) != 1 {
-		return "", errors.New("expected exactly one authorization header")
+		return "", status.Error(codes.Unauthenticated, "unauthenticated")
 	}
 
-	scheme, credential, found := strings.Cut(values[0], " ")
-	if !found || !strings.EqualFold(scheme, "Bearer") {
-		return "", errors.New("invalid authorization scheme")
+	parts := strings.Fields(values[0])
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return "", status.Error(codes.Unauthenticated, "unauthenticated")
 	}
 
-	if credential == "" || strings.ContainsAny(credential, " \t\r\n,") {
-		return "", errors.New("invalid bearer credential")
-	}
+	// if len(values) != 1 {
+	// 	return "", errors.New("expected exactly one authorization header")
+	// }
 
-	return credential, nil
+	// scheme, credential, found := strings.Cut(values[0], " ")
+	// if !found || !strings.EqualFold(scheme, "Bearer") {
+	// 	return "", errors.New("invalid authorization scheme")
+	// }
+
+	// if credential == "" || strings.ContainsAny(credential, " \t\r\n,") {
+	// 	return "", errors.New("invalid bearer credential")
+	// }
+
+	return parts[1], nil
 }

@@ -67,7 +67,7 @@ func TestRepositoriesIntegration(t *testing.T) {
 	versionID := uuid.New()
 
 	sum := sha256.Sum256([]byte(uuid.New().String()))
-	hash := hex.EncodeToString(sum[:])
+	// hash := hex.EncodeToString(sum[:])
 
 	content := []byte("magnetar integration test content")
 	digest := sha256.Sum256(content)
@@ -101,13 +101,13 @@ func TestRepositoriesIntegration(t *testing.T) {
 	err = repos.Agents.Create(ctx, CreateAgentParams{
 		ID:             agentID.String(),
 		Name:           "integration-agent",
-	}, hash)
+	}, sum[:])
 
 	if err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
-	agent, err := repos.Agents.GetByCredentialHash(ctx, hash)
+	agent, err := repos.Agents.GetByCredentialHash(ctx, sum[:])
 	if err != nil {
 		t.Fatalf("get agent by verifier: %v", err)
 	}

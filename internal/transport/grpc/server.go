@@ -18,7 +18,7 @@ type Server struct {
 	server *grpc.Server
 }
 
-func New(logger *slog.Logger, authenticator AgentAuthenticator) *Server {
+func New(logger *slog.Logger, agentService AgentAuthenticator) *Server {
 
 	srv := grpc.NewServer(
 		// Maximum for the transport, but on application we'll reduce it
@@ -30,7 +30,7 @@ func New(logger *slog.Logger, authenticator AgentAuthenticator) *Server {
 			RequestIDUnary(),
 			RecoveryUnary(logger),
 			LoggingUnary(logger),
-			AuthenticationUnary(authenticator),
+			AuthenticationUnary(agentService, time.Now),
 		),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
 			MaxConnectionIdle:     15 * time.Minute,
