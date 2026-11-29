@@ -18,7 +18,7 @@ type Server struct {
 	server *grpc.Server
 }
 
-func New(logger *slog.Logger, agentService AgentAuthenticator) *Server {
+func New(logger *slog.Logger, agentService AgentAuthenticator, management *ManagementHandler, ingestion *IngestionHandler) *Server {
 
 	srv := grpc.NewServer(
 		// Maximum for the transport, but on application we'll reduce it
@@ -41,9 +41,9 @@ func New(logger *slog.Logger, agentService AgentAuthenticator) *Server {
 		}),
 	)
 
-	pb.RegisterManagementServiceServer(srv, NewManagementHandler())
+	pb.RegisterManagementServiceServer(srv, management)
 
-	pb.RegisterIngestionServiceServer(srv, NewIngestionHandler())
+	pb.RegisterIngestionServiceServer(srv, ingestion)
 
 	return &Server{
 		logger: logger,

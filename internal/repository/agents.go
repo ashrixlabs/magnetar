@@ -41,7 +41,7 @@ func (r *AgentRepo) GetByID(ctx context.Context, id string) (Agent, error) {
 	const query = `
 		SELECT
 			id, name, credential_hash,credential_expires_at, status,
-			last_seen_at, created_at, updated_at
+			config_revision, last_seen_at, created_at, updated_at
 		FROM agents
 		WHERE id = $1
 	`
@@ -53,7 +53,7 @@ func (r *AgentRepo) GetByCredentialHash(ctx context.Context, hash []byte) (Agent
 	const query = `
 		SELECT
 			id, name, credential_hash, credential_expires_at, status,
-			last_seen_at, created_at, updated_at
+			config_revision, last_seen_at, created_at, updated_at
 		FROM agents
 		WHERE credential_hash = $1
 	`
@@ -71,6 +71,7 @@ func (r *AgentRepo) get(ctx context.Context, query string, args ...any) (Agent, 
 		&agent.CredentialHash,
 		&agent.CredentialExpiresAt,
 		&status,
+		&agent.ConfigRevision,
 		&lastSeen,
 		&agent.CreatedAt,
 		&agent.UpdatedAt,
@@ -94,7 +95,7 @@ func (r *AgentRepo) UpdateLastSeen(ctx context.Context, id string, at time.Time)
 	result, err := r.db.Exec(ctx, `
 		UPDATE agents
 		SET last_seen_at = $2, updated_at = NOW()
-		WHERE id = $1
+		WHERE id = $1 AND status = 'ACTIVE'
 	`, id, at)
 	if err != nil {
 		return fmt.Errorf("update agent last seen: %w", err)

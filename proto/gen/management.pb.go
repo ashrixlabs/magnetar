@@ -9,6 +9,7 @@ package proto
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -22,11 +23,11 @@ const (
 )
 
 type HeartbeatRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AgentVersion  string                 `protobuf:"bytes,1,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
-	Health        *AgentHealth           `protobuf:"bytes,3,opt,name=health,proto3" json:"health,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	AppliedConfigRevision int64                  `protobuf:"varint,1,opt,name=applied_config_revision,json=appliedConfigRevision,proto3" json:"applied_config_revision,omitempty"`
+	Health                *AgentHealth           `protobuf:"bytes,3,opt,name=health,proto3" json:"health,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *HeartbeatRequest) Reset() {
@@ -59,11 +60,11 @@ func (*HeartbeatRequest) Descriptor() ([]byte, []int) {
 	return file_management_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *HeartbeatRequest) GetAgentVersion() string {
+func (x *HeartbeatRequest) GetAppliedConfigRevision() int64 {
 	if x != nil {
-		return x.AgentVersion
+		return x.AppliedConfigRevision
 	}
-	return ""
+	return 0
 }
 
 func (x *HeartbeatRequest) GetHealth() *AgentHealth {
@@ -74,11 +75,11 @@ func (x *HeartbeatRequest) GetHealth() *AgentHealth {
 }
 
 type HeartbeatResponse struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Accepted       bool                   `protobuf:"varint,1,opt,name=accepted,proto3" json:"accepted,omitempty"`
-	ServerTimeUnix int64                  `protobuf:"varint,2,opt,name=server_time_unix,json=serverTimeUnix,proto3" json:"server_time_unix,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	ServerTime           *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=server_time,json=serverTime,proto3" json:"server_time,omitempty"`
+	LatestConfigRevision int64                  `protobuf:"varint,2,opt,name=latest_config_revision,json=latestConfigRevision,proto3" json:"latest_config_revision,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *HeartbeatResponse) Reset() {
@@ -111,23 +112,23 @@ func (*HeartbeatResponse) Descriptor() ([]byte, []int) {
 	return file_management_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *HeartbeatResponse) GetAccepted() bool {
+func (x *HeartbeatResponse) GetServerTime() *timestamppb.Timestamp {
 	if x != nil {
-		return x.Accepted
+		return x.ServerTime
 	}
-	return false
+	return nil
 }
 
-func (x *HeartbeatResponse) GetServerTimeUnix() int64 {
+func (x *HeartbeatResponse) GetLatestConfigRevision() int64 {
 	if x != nil {
-		return x.ServerTimeUnix
+		return x.LatestConfigRevision
 	}
 	return 0
 }
 
 type GetConfigRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	KnownRevision uint64                 `protobuf:"varint,1,opt,name=known_revision,json=knownRevision,proto3" json:"known_revision,omitempty"`
+	KnownRevision int64                  `protobuf:"varint,1,opt,name=known_revision,json=knownRevision,proto3" json:"known_revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -162,7 +163,7 @@ func (*GetConfigRequest) Descriptor() ([]byte, []int) {
 	return file_management_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *GetConfigRequest) GetKnownRevision() uint64 {
+func (x *GetConfigRequest) GetKnownRevision() int64 {
 	if x != nil {
 		return x.KnownRevision
 	}
@@ -171,10 +172,10 @@ func (x *GetConfigRequest) GetKnownRevision() uint64 {
 
 type GetConfigResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Revision      uint64                 `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"`
-	Unchanged     bool                   `protobuf:"varint,2,opt,name=unchanged,proto3" json:"unchanged,omitempty"`
-	Sources       []*SourceConfig        `protobuf:"bytes,3,rep,name=sources,proto3" json:"sources,omitempty"`
-	Agent         *AgentConfig           `protobuf:"bytes,4,opt,name=agent,proto3" json:"agent,omitempty"`
+	Revision      int64                  `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"`
+	ConfigJson    []byte                 `protobuf:"bytes,2,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	NotModified   bool                   `protobuf:"varint,4,opt,name=not_modified,json=notModified,proto3" json:"not_modified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -209,32 +210,32 @@ func (*GetConfigResponse) Descriptor() ([]byte, []int) {
 	return file_management_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *GetConfigResponse) GetRevision() uint64 {
+func (x *GetConfigResponse) GetRevision() int64 {
 	if x != nil {
 		return x.Revision
 	}
 	return 0
 }
 
-func (x *GetConfigResponse) GetUnchanged() bool {
+func (x *GetConfigResponse) GetConfigJson() []byte {
 	if x != nil {
-		return x.Unchanged
+		return x.ConfigJson
+	}
+	return nil
+}
+
+func (x *GetConfigResponse) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+func (x *GetConfigResponse) GetNotModified() bool {
+	if x != nil {
+		return x.NotModified
 	}
 	return false
-}
-
-func (x *GetConfigResponse) GetSources() []*SourceConfig {
-	if x != nil {
-		return x.Sources
-	}
-	return nil
-}
-
-func (x *GetConfigResponse) GetAgent() *AgentConfig {
-	if x != nil {
-		return x.Agent
-	}
-	return nil
 }
 
 type AgentConfig struct {
@@ -305,102 +306,32 @@ func (x *AgentConfig) GetChunkSizeBytes() uint32 {
 	return 0
 }
 
-type SourceConfig struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SourceId      string                 `protobuf:"bytes,1,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	RootPath      string                 `protobuf:"bytes,3,opt,name=root_path,json=rootPath,proto3" json:"root_path,omitempty"`
-	Enabled       bool                   `protobuf:"varint,4,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SourceConfig) Reset() {
-	*x = SourceConfig{}
-	mi := &file_management_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SourceConfig) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SourceConfig) ProtoMessage() {}
-
-func (x *SourceConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SourceConfig.ProtoReflect.Descriptor instead.
-func (*SourceConfig) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *SourceConfig) GetSourceId() string {
-	if x != nil {
-		return x.SourceId
-	}
-	return ""
-}
-
-func (x *SourceConfig) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *SourceConfig) GetRootPath() string {
-	if x != nil {
-		return x.RootPath
-	}
-	return ""
-}
-
-func (x *SourceConfig) GetEnabled() bool {
-	if x != nil {
-		return x.Enabled
-	}
-	return false
-}
-
 var File_management_proto protoreflect.FileDescriptor
 
 const file_management_proto_rawDesc = "" +
 	"\n" +
-	"\x10management.proto\x12\x05proto\x1a\fcommon.proto\"c\n" +
-	"\x10HeartbeatRequest\x12#\n" +
-	"\ragent_version\x18\x01 \x01(\tR\fagentVersion\x12*\n" +
-	"\x06health\x18\x03 \x01(\v2\x12.proto.AgentHealthR\x06health\"Y\n" +
-	"\x11HeartbeatResponse\x12\x1a\n" +
-	"\baccepted\x18\x01 \x01(\bR\baccepted\x12(\n" +
-	"\x10server_time_unix\x18\x02 \x01(\x03R\x0eserverTimeUnix\"9\n" +
+	"\x10management.proto\x12\x05proto\x1a\fcommon.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"v\n" +
+	"\x10HeartbeatRequest\x126\n" +
+	"\x17applied_config_revision\x18\x01 \x01(\x03R\x15appliedConfigRevision\x12*\n" +
+	"\x06health\x18\x03 \x01(\v2\x12.proto.AgentHealthR\x06health\"\x86\x01\n" +
+	"\x11HeartbeatResponse\x12;\n" +
+	"\vserver_time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"serverTime\x124\n" +
+	"\x16latest_config_revision\x18\x02 \x01(\x03R\x14latestConfigRevision\"9\n" +
 	"\x10GetConfigRequest\x12%\n" +
-	"\x0eknown_revision\x18\x01 \x01(\x04R\rknownRevision\"\xa6\x01\n" +
+	"\x0eknown_revision\x18\x01 \x01(\x03R\rknownRevision\"\xae\x01\n" +
 	"\x11GetConfigResponse\x12\x1a\n" +
-	"\brevision\x18\x01 \x01(\x04R\brevision\x12\x1c\n" +
-	"\tunchanged\x18\x02 \x01(\bR\tunchanged\x12-\n" +
-	"\asources\x18\x03 \x03(\v2\x13.proto.SourceConfigR\asources\x12(\n" +
-	"\x05agent\x18\x04 \x01(\v2\x12.proto.AgentConfigR\x05agent\"\xe9\x01\n" +
+	"\brevision\x18\x01 \x01(\x03R\brevision\x12\x1f\n" +
+	"\vconfig_json\x18\x02 \x01(\fR\n" +
+	"configJson\x129\n" +
+	"\n" +
+	"updated_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12!\n" +
+	"\fnot_modified\x18\x04 \x01(\bR\vnotModified\"\xe9\x01\n" +
 	"\vAgentConfig\x122\n" +
 	"\x15scan_interval_seconds\x18\x01 \x01(\rR\x13scanIntervalSeconds\x12F\n" +
 	"\x1freconciliation_interval_seconds\x18\x02 \x01(\rR\x1dreconciliationIntervalSeconds\x124\n" +
 	"\x16max_concurrent_uploads\x18\x03 \x01(\rR\x14maxConcurrentUploads\x12(\n" +
-	"\x10chunk_size_bytes\x18\x04 \x01(\rR\x0echunkSizeBytes\"v\n" +
-	"\fSourceConfig\x12\x1b\n" +
-	"\tsource_id\x18\x01 \x01(\tR\bsourceId\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
-	"\troot_path\x18\x03 \x01(\tR\brootPath\x12\x18\n" +
-	"\aenabled\x18\x04 \x01(\bR\aenabled2\x93\x01\n" +
+	"\x10chunk_size_bytes\x18\x04 \x01(\rR\x0echunkSizeBytes2\x93\x01\n" +
 	"\x11ManagementService\x12>\n" +
 	"\tHeartbeat\x12\x17.proto.HeartbeatRequest\x1a\x18.proto.HeartbeatResponse\x12>\n" +
 	"\tGetConfig\x12\x17.proto.GetConfigRequest\x1a\x18.proto.GetConfigResponseB,Z*github.com/ashrixlabs/magnetar/proto;protob\x06proto3"
@@ -417,20 +348,20 @@ func file_management_proto_rawDescGZIP() []byte {
 	return file_management_proto_rawDescData
 }
 
-var file_management_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_management_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_management_proto_goTypes = []any{
-	(*HeartbeatRequest)(nil),  // 0: proto.HeartbeatRequest
-	(*HeartbeatResponse)(nil), // 1: proto.HeartbeatResponse
-	(*GetConfigRequest)(nil),  // 2: proto.GetConfigRequest
-	(*GetConfigResponse)(nil), // 3: proto.GetConfigResponse
-	(*AgentConfig)(nil),       // 4: proto.AgentConfig
-	(*SourceConfig)(nil),      // 5: proto.SourceConfig
-	(*AgentHealth)(nil),       // 6: proto.AgentHealth
+	(*HeartbeatRequest)(nil),      // 0: proto.HeartbeatRequest
+	(*HeartbeatResponse)(nil),     // 1: proto.HeartbeatResponse
+	(*GetConfigRequest)(nil),      // 2: proto.GetConfigRequest
+	(*GetConfigResponse)(nil),     // 3: proto.GetConfigResponse
+	(*AgentConfig)(nil),           // 4: proto.AgentConfig
+	(*AgentHealth)(nil),           // 5: proto.AgentHealth
+	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
 }
 var file_management_proto_depIdxs = []int32{
-	6, // 0: proto.HeartbeatRequest.health:type_name -> proto.AgentHealth
-	5, // 1: proto.GetConfigResponse.sources:type_name -> proto.SourceConfig
-	4, // 2: proto.GetConfigResponse.agent:type_name -> proto.AgentConfig
+	5, // 0: proto.HeartbeatRequest.health:type_name -> proto.AgentHealth
+	6, // 1: proto.HeartbeatResponse.server_time:type_name -> google.protobuf.Timestamp
+	6, // 2: proto.GetConfigResponse.updated_at:type_name -> google.protobuf.Timestamp
 	0, // 3: proto.ManagementService.Heartbeat:input_type -> proto.HeartbeatRequest
 	2, // 4: proto.ManagementService.GetConfig:input_type -> proto.GetConfigRequest
 	1, // 5: proto.ManagementService.Heartbeat:output_type -> proto.HeartbeatResponse
@@ -454,7 +385,7 @@ func file_management_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_management_proto_rawDesc), len(file_management_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

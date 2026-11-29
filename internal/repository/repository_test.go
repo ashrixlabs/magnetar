@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"os"
 	"time"
 
@@ -39,7 +40,7 @@ func openTestDB(t *testing.T) *pgxpool.Pool {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 
-	if err := database.Migrate(ctx, db); err != nil {
+	if err := database.Migrate(ctx, db, slog.Default()); err != nil {
 		db.Close()
 		t.Fatalf("migrate test database: %v", err)
 	}
@@ -205,8 +206,6 @@ func TestRepositoriesIntegration(t *testing.T) {
 		SizeBytes:             int64(len(content)),
 		ObjectKey:             storageKey,
 	}
-	t.Log(commit)
-
 	if err := repos.Versions.Commit(ctx, commit); err != nil {
 		t.Fatalf("commit version: %v", err)
 	}

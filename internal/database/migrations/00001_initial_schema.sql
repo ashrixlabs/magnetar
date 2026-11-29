@@ -6,6 +6,7 @@ CREATE TABLE agents (
     credential_hash BYTEA NOT NULL UNIQUE,
     credential_expires_at TIMESTAMPTZ,
     status TEXT NOT NULL DEFAULT 'ACTIVE',
+    config_revision BIGINT NOT NULL DEFAULT 0 CHECK (config_revision >= 0),
     last_seen_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -14,7 +15,17 @@ CREATE TABLE agents (
 );
 
 CREATE INDEX agents_status_idx ON agents (status);
+CREATE INDEX agents_last_seen_at_idx ON agents(last_seen_at);
 
+CREATE TABLE agent_configs (
+    agent_id UUID NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+    config JSONB NOT NULL CHECK (jsonb_typeof(config) = 'object'),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    PRIMARY KEY (agent_id, revision)
+);
 
 CREATE TABLE sources (
     id UUID PRIMARY KEY,
@@ -104,4 +115,5 @@ DROP TABLE IF EXISTS ingested_versions;
 DROP TABLE IF EXISTS upload_sessions;
 DROP TABLE IF EXISTS content_objects;
 DROP TABLE IF EXISTS sources;
+DROP TABLE IF EXISTS agent_configs;
 DROP TABLE IF EXISTS agents;

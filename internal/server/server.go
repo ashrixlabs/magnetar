@@ -10,6 +10,7 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/config"
 	"github.com/ashrixlabs/magnetar/internal/database"
+	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/ashrixlabs/magnetar/internal/storage"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
@@ -75,9 +76,16 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 
 	// Initialize the Services
 	agentService := agent.NewAgentService(repositories.Agents, cfg.Agent)
+	managementService := management.NewService(repositories.Agents, repositories.AgentConfigs)
+	
+
+	managementHandler := grpcTransport.NewManagementHandler(managementService)
+	ingestionHandler := grpcTransport.NewIngestionHandler()
+
+
 
 	// Transports
-	grpcServer := grpcTransport.New(logger, agentService)
+	grpcServer := grpcTransport.New(logger, agentService, managementHandler, ingestionHandler)
 
 	srv := &Server{
 		config:       cfg,

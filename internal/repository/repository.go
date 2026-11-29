@@ -16,6 +16,8 @@ var (
 
 type Repositories struct {
 	Agents         AgentRepository
+	AgentConfigs   AgentConfigRepository
+	Configs        AgentConfigRepository
 	Sources        SourceRepository
 	UploadSessions UploadSessionRepository
 	ContentObjects ContentObjectRepository
@@ -29,6 +31,7 @@ func NewRepositories(db *pgxpool.Pool) (*Repositories, error) {
 
 	return &Repositories{
 		Agents:         &AgentRepo{db: db},
+		AgentConfigs:   &AgentConfigRepo{db: db},
 		Sources:        &SourceRepo{db: db},
 		UploadSessions: &UploadSessionRepo{db: db},
 		ContentObjects: &ContentObjectRepo{db: db},

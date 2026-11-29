@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
@@ -20,6 +21,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
+
 const bufSize = 1024 * 1024
 
 type testGRPCServer struct {
@@ -28,12 +30,45 @@ type testGRPCServer struct {
 	credential string
 }
 
+type mockManagementService struct {
+    heartbeatResult management.HeartbeatResult
+    configResult    management.ConfigResult
+
+    heartbeatAgentID string
+    configAgentID    string
+    knownRevision    int64
+
+    heartbeatErr error
+    configErr    error
+}
+
+func (m *mockManagementService) Heartbeat(
+    _ context.Context,
+    agentID string,
+	appliedRevision int64,
+) (management.HeartbeatResult, error) {
+    m.heartbeatAgentID = agentID
+    return m.heartbeatResult, m.heartbeatErr
+}
+
+func (m *mockManagementService) GetConfig(
+    _ context.Context,
+    agentID string,
+    revision int64,
+) (management.ConfigResult, error) {
+    m.configAgentID = agentID
+    m.knownRevision = revision
+    return m.configResult, m.configErr
+}
+
+
 // fakeAgentAuthenticator implements interceptors.AgentAuthenticator.
 type fakeAgentAuthenticator struct {
 	agent             repository.Agent
 	err               error
 	credentialForTest string
 }
+
 
 // GetAgentByCredentialHash implements [grpc.AgentAuthenticator].
 func (f *fakeAgentAuthenticator) GetAgentByCredentialHash(ctx context.Context, hash string) (repository.Agent, error) {
@@ -56,6 +91,13 @@ func (f *fakeAgentAuthenticator) GetByCredentialHash(
 	return f.agent, f.err
 }
 
+
+func (f *fakeAgentAuthenticator) UpdateLastSeen(_ context.Context, agentID string, at time.Time )  error {
+    f.agent.LastSeenAt = &at
+	return nil
+}
+
+
 // Test-only credential used by the fake authenticator.
 var _ = (*fakeAgentAuthenticator)(nil)
 
@@ -67,7 +109,7 @@ func newTestGRPCServer(t *testing.T) *testGRPCServer {
 		t.Fatalf("generate test credential: %v", err)
 	}
 
-	authenticator := &fakeAgentAuthenticator{
+	agentService := &fakeAgentAuthenticator{
 		agent: repository.Agent{
 			ID:     "test-agent-id",
 			Name:   "test-agent",
@@ -80,7 +122,14 @@ func newTestGRPCServer(t *testing.T) *testGRPCServer {
 
 	listener := bufconn.Listen(bufSize)
 
-	server := grpcTransport.New(slog.Default(), authenticator)
+	// managementService := management.NewService(agentService, &mockManagementService{})
+	
+	server := grpcTransport.New(
+		slog.Default(),
+		agentService,
+		grpcTransport.NewManagementHandler(&mockManagementService{}), 
+		grpcTransport.NewIngestionHandler(),
+	)
 
 	serveErr := make(chan error, 1)
 
@@ -167,12 +216,12 @@ func TestGRPCServer_ManagementServiceRegistered(t *testing.T) {
 	_, err := client.Heartbeat(
 		ctx,
 		&pb.HeartbeatRequest{
-			AgentVersion: "0.1.0",
+			AppliedConfigRevision: 1,
 		},
 		grpc.Header(&header),
 	)
 
-	if status.Code(err) != codes.Unimplemented {
+	if status.Code(err) == codes.Unimplemented {
 		t.Fatalf(
 			"expected Unimplemented from stub handler, got %v",
 			err,

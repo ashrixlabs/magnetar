@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 
 	"github.com/ashrixlabs/magnetar/internal/database/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -11,7 +13,19 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-func Migrate(ctx context.Context, db *pgxpool.Pool) error {
+type gooseSlogAdapter struct {
+	l *slog.Logger
+}
+func (a *gooseSlogAdapter) Fatalf(format string, v ...any) {
+	a.l.Error(fmt.Sprintf(format, v...))
+	os.Exit(1)
+}
+
+func (a *gooseSlogAdapter) Printf(format string, v ...any) {
+	a.l.Info(fmt.Sprintf(format, v...))
+}
+
+func Migrate(ctx context.Context, db *pgxpool.Pool, logger *slog.Logger) error {
 	if ctx == nil {
 		return errors.New("migration context cannot be nil")
 	}
@@ -27,9 +41,21 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 		goose.DialectPostgres,
 		sqlDB,
 		migrations.Files,
+		// goose.WithLogger(&gooseSlogAdapter{l: logger}),
+		goose.WithVerbose(true),
 	)
 	if err != nil {
 		return fmt.Errorf("create Goose migration provider: %w", err)
+	}
+
+	results, err := provider.Up(ctx)
+
+	if err != nil {
+		return fmt.Errorf("create Goose migration provider: %w", err)
+	}
+
+	for _, r := range results {
+		logger.Info("applied migration", "version", r.Source.Version, "path", r.Source.Path, "duration", r.Duration)
 	}
 
 	if _, err := provider.Up(ctx); err != nil {

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"testing"
 	"time"
@@ -29,11 +30,11 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	if err := Migrate(ctx, db); err != nil {
+	if err := Migrate(ctx, db, slog.Default()); err != nil {
 		t.Fatalf("first migration run: %v", err)
 	}
 
-	if err := Migrate(ctx, db); err != nil {
+	if err := Migrate(ctx, db, slog.Default()); err != nil {
 		t.Fatalf("second migration run: %v", err)
 	}
 

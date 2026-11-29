@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -23,14 +24,24 @@ const (
 )
 
 type Agent struct {
-	ID             string
-	Name           string
-	CredentialHash []byte
+	ID                  string
+	Name                string
+	CredentialHash      []byte
 	CredentialExpiresAt time.Time
-	Status         AgentStatus
-	LastSeenAt     *time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	Status              AgentStatus
+	ConfigRevision      int64
+	LastSeenAt          *time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+}
+
+type AgentConfig struct {
+	ID        string
+	AgentID   string
+	Revision  int64
+	Config    json.RawMessage
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type Source struct {
@@ -88,14 +99,14 @@ type IngestedVersion struct {
 }
 
 type CreateAgentParams struct {
-	ID             string
-	Name           string
+	ID                  string
+	Name                string
 	CredentialExpiresAt time.Time
 }
 
 type RotateAgentCredentialParams struct {
-	ID             string
-	CredentialHash           []byte
+	ID                  string
+	CredentialHash      []byte
 	CredentialExpiresAt time.Time
 }
 
@@ -146,6 +157,16 @@ type AgentRepository interface {
 	UpdateLastSeen(ctx context.Context, id string, at time.Time) error
 	SetStatus(ctx context.Context, id string, status AgentStatus) error
 }
+
+
+type AgentConfigRepository interface {
+	GetApplied(ctx context.Context, agentID string) (AgentConfig, error)
+	GetLatest(ctx context.Context, agentID string) (AgentConfig, error)
+	GetRevision(ctx context.Context, agentID string, revision int64) (AgentConfig, error)
+	CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (AgentConfig, error)
+	UpdateAppliedRevision(ctx context.Context, agentID string, revision int64) error
+}
+
 
 type SourceRepository interface {
 	Create(ctx context.Context, params CreateSourceParams) error

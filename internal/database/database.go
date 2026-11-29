@@ -30,7 +30,7 @@ func InitializeDBAndMigration(ctx context.Context, cfg config.DatabaseConfig, lo
 	)
 	defer cancel()
 
-	if err := Migrate(migrationCtx, db); err != nil {
+	if err := Migrate(migrationCtx, db, logger); err != nil {
 		db.Close()
 		return &pgxpool.Pool{}, fmt.Errorf("initialize database schema: %w", err)
 	}
