@@ -15,13 +15,12 @@ var (
 )
 
 type Repositories struct {
-	Agents         AgentRepository
-	AgentConfigs   AgentConfigRepository
-	Configs        AgentConfigRepository
+	Agents         *AgentRepo
+	AgentConfigs   *AgentConfigRepo
 	Sources        SourceRepository
-	UploadSessions UploadSessionRepository
-	ContentObjects ContentObjectRepository
-	Versions       IngestedVersionRepository
+	UploadSessions *UploadSessionRepo
+	ContentObjects *ContentObjectRepo
+	Versions       *IngestedVersionRepo
 }
 
 func NewRepositories(db *pgxpool.Pool) (*Repositories, error) {

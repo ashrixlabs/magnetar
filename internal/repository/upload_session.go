@@ -1,11 +1,15 @@
 package repository
 
 import (
+	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
+	"time"
+	"uuid"
 
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -13,263 +17,596 @@ type UploadSessionRepo struct {
 	db *pgxpool.Pool
 }
 
-const uploadSessionColumns = `
-	id, agent_id, source_id, relative_path,
-	observation_generation, expected_size, expected_sha256,
-	source_mtime_ns, source_ctime_ns, durable_offset, state, staging_key,
-	retry_count, last_error_code, last_error_message, expires_at, created_at, updated_at
-`
-
-func scanUploadSession(scanner interface{ Scan(dest ...any) error }) (UploadSession, error) {
-	var session UploadSession
-	var state string
-	var lastErrorCode, lastErrorMessage sql.NullString
-
-	err := scanner.Scan(
-		&session.ID,
-		&session.AgentID,
-		&session.SourceID,
-		&session.RelativePath,
-		&session.ObservationGeneration,
-		&session.ExpectedSize,
-		&session.ExpectedSHA256,
-		&session.SourceMTimeNs,
-		&session.SourceCTimeNs,
-		&session.DurableOffset,
-		&state,
-		&session.StagingKey,
-		&session.RetryCount,
-		&lastErrorCode,
-		&lastErrorMessage,
-		&session.ExpiresAt,
-		&session.CreatedAt,
-		&session.UpdatedAt,
-	)
-	if err != nil {
-		return UploadSession{}, err
-	}
-
-	session.State = UploadState(state)
-	if lastErrorCode.Valid {
-		session.LastErrorCode = &lastErrorCode.String
-	}
-	if lastErrorMessage.Valid {
-		session.LastErrorMessage = &lastErrorMessage.String
-	}
-
-	return session, nil
+type uploadObservation struct {
+	Generation int64
+	Size       int64
+	SHA256     []byte
+	MtimeNS    int64
+	CtimeNS    int64
 }
 
-func (r *UploadSessionRepo) CreateOrGet(ctx context.Context, params CreateUploadSessionParams) (UploadSession, error) {
-	query := `
-		INSERT INTO upload_sessions (
-			id, agent_id, source_id, relative_path,
-			observation_generation, expected_size,
-			expected_sha256,source_mtime_ns, source_ctime_ns, 
-			staging_key, expires_at
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		ON CONFLICT (
-			source_id, relative_path, observation_generation
-		) DO NOTHING
-		RETURNING ` + uploadSessionColumns
+func sameObservation(a, b uploadObservation) bool {
+	return a.Generation == b.Generation &&
+		a.Size == b.Size &&
+		a.MtimeNS == b.MtimeNS &&
+		a.CtimeNS == b.CtimeNS &&
+		bytes.Equal(a.SHA256, b.SHA256)
+}
 
-	session, err := scanUploadSession(r.db.QueryRow(
-		ctx,
-		query,
-		params.ID,
-		params.AgentID,
-		params.SourceID,
-		params.RelativePath,
-		params.ObservationGeneration,
-		params.ExpectedSize,
-		params.ExpectedSHA256,
-		params.SourceMTimeNs,
-		params.SourceCTimeNs,
-		params.StagingKey,
-		params.ExpiresAt,
-	))
+func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUploadRequest, now time.Time, sessionTTL time.Duration) (ingestion.InitUploadResult, error) {
+	var result ingestion.InitUploadResult
+
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return result, fmt.Errorf("begin upload initialization: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	// ------------------------------------------------------------
+	// 1. Verify source ownership and source configuration.
+	//
+	// The authenticated agent ID is supplied by the application
+	// service, not trusted from the protobuf request.
+	//
+	// FOR SHARE prevents a concurrent source disable/update from
+	// racing with this initialization transaction.
+	// ------------------------------------------------------------
+
+	// Confirm ownership and obtain the source-specific file-size limit.
+	// FOR SHARE prevents a concurrent source disable/update from racing
+	// with this initialization transaction.
+	var maxFileBytes int64
+	var enabled bool
+
+	err = tx.QueryRow(ctx, `
+		SELECT max_file_bytes, enabled
+		FROM sources
+		WHERE id = $1 AND agent_id = $2
+		FOR SHARE
+	`, req.SourceID, req.AgentID).Scan(&maxFileBytes, &enabled)
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		return result, ingestion.ErrSourceNotFound
+	}
+	if err != nil {
+		return result, fmt.Errorf("load upload source: %w", err)
+	}
+	if !enabled {
+		return result, ingestion.ErrSourceDisabled
+	}
+	if req.ExpectedSize > maxFileBytes {
+		return result, ingestion.ErrSourceFileTooLarge
+	}
+
+	// ------------------------------------------------------------
+	// 2. Serialize all initialization decisions for this logical
+	// file across server instances.
+	//
+	// File identity is exactly (source_id, relative_path).
+	// Do not use inode numbers or content hashes as file identity.
+	//
+	// The advisory transaction lock remains held until commit or
+	// rollback.
+	// ------------------------------------------------------------
+
+	// Serialize all decisions for this logical file.
+	lockKey := req.SourceID + ":" + req.RelativePath
+	_, err = tx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+	`, lockKey)
+	if err != nil {
+		return result, fmt.Errorf("lock upload path: %w", err)
+	}
+
+	// ------------------------------------------------------------
+	// 3. Find the highest accepted generation.
+	//
+	// We use BOTH versions and sessions:
+	// - versions preserve accepted committed observations,
+	// - sessions preserve observations whose transfer has not
+	//   reached the version ledger yet.
+	//
+	// Dead sessions remain in history, so cleanup must not remove
+	// them before the configured retention period.
+	// ------------------------------------------------------------
+
+	// The generation watermark includes both committed versions and
+	// retained upload-session history.
+	var latestGeneration int64
+	err = tx.QueryRow(ctx, `
+		SELECT GREATEST(
+			COALESCE((
+				SELECT MAX(observation_generation)
+				FROM ingested_versions
+				WHERE source_id = $1 AND relative_path = $2
+			), 0),
+			COALESCE((
+				SELECT MAX(observation_generation)
+				FROM upload_sessions
+				WHERE source_id = $1 AND relative_path = $2
+			), 0)
+		)
+	`, req.SourceID, req.RelativePath).Scan(&latestGeneration)
+	if err != nil {
+		return result, fmt.Errorf("load latest observation generation: %w", err)
+	}
+
+	incoming := uploadObservation{
+		Generation: req.ObservationGeneration,
+		Size:       req.ExpectedSize,
+		SHA256:     req.ExpectedSHA256,
+		MtimeNS:    req.SourceMtimeNS,
+		CtimeNS:    req.SourceCtimeNS,
+	}
+
+	if incoming.Generation < latestGeneration {
+		return result, ingestion.ErrStaleUploadObservation
+	}
+
+	// ------------------------------------------------------------
+	// 4. Check whether this exact generation already exists.
+	//
+	// A generation cannot identify two different observations.
+	// A retry with changed metadata is a conflict, not a new
+	// upload. The agent must re-observe and advance its generation.
+	// ------------------------------------------------------------
+
+	// Check the ingestion version table if the file with its relative path and
+	// generation already exist
+	var committed uploadObservation
+	var committedVersionID string
+
+	err = tx.QueryRow(ctx, `
+		SELECT
+			id,
+			observation_generation,
+			size_bytes,
+			content_sha256,
+			source_mtime_ns,
+			source_ctime_ns
+		FROM ingested_versions
+		WHERE source_id = $1
+		  AND relative_path = $2
+		  AND observation_generation = $3
+	`, req.SourceID, req.RelativePath, incoming.Generation).Scan(
+		&committedVersionID,
+		&committed.Generation,
+		&committed.Size,
+		&committed.SHA256,
+		&committed.MtimeNS,
+		&committed.CtimeNS,
+	)
 
 	if err == nil {
-		return session, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return UploadSession{}, fmt.Errorf("create upload session: %w", err)
+		// Since the generation was found in the ingested version, we must
+		// check if all the file characteristics are the same, if any change
+		// we throw conflit error, because at least must be higher generation
+		if !sameObservation(committed, incoming) {
+			return result, ingestion.ErrUploadObservationConflict
+		}
+
+		result.Disposition = ingestion.InitUploadAlreadyCommitted
+		result.VersionID = &committedVersionID
+
+		if err := tx.Commit(ctx); err != nil {
+			return ingestion.InitUploadResult{}, fmt.Errorf("commit upload initialization: %w", err)
+		}
+		return result, nil
 	}
 
-	// A session for this observation already exists. Resume it only
-	// if the new request describes exactly the same file observation.
-	existing, err := r.getByObservation(
-		ctx,
-		params.SourceID,
-		params.RelativePath,
-		params.ObservationGeneration,
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return result, fmt.Errorf("load committed observation: %w", err)
+	}
+
+	// Now we also check the session
+	// Then check for a session created for this exact generation.
+	exactSession, err := loadSessionByGeneration(
+		ctx, tx, req.SourceID, req.RelativePath, incoming.Generation,
+	)
+
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return result, fmt.Errorf("load exact upload session: %w", err)
+	}
+
+	if err == nil {
+
+		sessionObservation := uploadObservation{
+			Generation: exactSession.ObservationGeneration,
+			Size:       exactSession.ExpectedSize,
+			SHA256:     exactSession.ExpectedSHA256,
+			MtimeNS:    exactSession.SourceMTimeNs,
+			CtimeNS:    exactSession.SourceCTimeNs,
+		}
+
+		// Since the generation was found in the upload session, we must
+		// check if all the file characteristics are the same, if any change
+		// we throw conflit error.
+		if !sameObservation(sessionObservation, incoming) {
+			return result, ingestion.ErrUploadObservationConflict
+		}
+
+		// Now if there is a change, we must also verify the upload session must
+		// have a state of uploading, and also must not have an expired date.
+		if exactSession.State == ingestion.UploadStateUploading {
+
+			// If expired, we update the session as expired, this will let
+			// the agent or connector to retry to reopen a new session
+			if !exactSession.ExpiresAt.After(now) {
+				_, err = tx.Exec(ctx, `
+					UPDATE upload_sessions
+					SET state = 'EXPIRED', updated_at = $2
+					WHERE id = $1 AND state = 'UPLOADING'
+				`, exactSession.ID, now)
+				if err != nil {
+					return result, fmt.Errorf("expire upload session: %w", err)
+				}
+
+				// Note: if an exact-generation session has expired, this implementation returns ErrUploadSessionExpired.
+				// The agent must report a new observation generation before creating another session.
+				// That preserves the rule that a generation cannot be silently reused.
+
+				if err := tx.Commit(ctx); err != nil {
+					return result, fmt.Errorf("commit expired session: %w", err)
+				}
+				
+				return result, ingestion.ErrUploadSessionExpired
+			}
+
+			// Now we are sure that there is still an active session going on
+			// So we send the session which has the offset inside
+			result.Disposition = ingestion.InitUploadResumedSession
+			result.Session = &exactSession
+
+			if err := tx.Commit(ctx); err != nil {
+				return ingestion.InitUploadResult{}, fmt.Errorf("commit upload initialization: %w", err)
+			}
+			return result, nil
+		}
+
+		// STAGED and terminal sessions are deliberately not reopened.
+		return result, ingestion.ErrUploadObservationConflict
+	}
+
+	// A generation equal to the watermark must have an exact committed
+	// version or exact session. Otherwise it has already been consumed.
+	if incoming.Generation == latestGeneration {
+		return result, ingestion.ErrUploadObservationConflict
+	}
+
+	// ------------------------------------------------------------
+	// 5. Check content deduplication.
+	//
+	// Every accepted observation gets a version record, even when
+	// its bytes already exist.
+	//
+	// If the content object exists, we do not create an upload
+	// session. We create a new version referencing the existing
+	// object. This preserves generation history without duplicate
+	// storage or network transfer.
+	// ------------------------------------------------------------
+
+	// A previously committed content object means no transfer is needed(dedup).
+	// We still create a new ledger version for this new observation.
+	var objectKey string
+	var objectSize int64
+
+	err = tx.QueryRow(ctx, `
+		SELECT object_key, size_bytes
+		FROM content_objects
+		WHERE content_sha256 = $1
+	`, incoming.SHA256).Scan(&objectKey, &objectSize)
+
+	if err == nil {
+		if objectSize != incoming.Size {
+			return result, ingestion.ErrContentObjectSizeConflict
+		}
+
+		// We update the uploading session to superseded if the
+		// uploading session exists.
+		_, err := tx.Exec(ctx, `
+		UPDATE upload_sessions
+		SET state = CASE
+				WHEN expires_at <= $3 THEN 'EXPIRED'
+				ELSE 'SUPERSEDED'
+			END,
+			updated_at = $3
+		WHERE source_id = $1
+		  AND relative_path = $2
+		  AND state = 'UPLOADING'
+	`, req.SourceID, req.RelativePath, now)
+
+		if err != nil {
+			return result, fmt.Errorf("retire active upload session: %w", err)
+		}
+
+		// Insert the new version referencing the same object in storage
+		versionID := uuid.New()
+		_, err = tx.Exec(ctx, `
+			INSERT INTO ingested_versions (
+				id,
+				source_id,
+				relative_path,
+				observation_generation,
+				content_sha256,
+				size_bytes,
+				source_mtime_ns,
+				source_ctime_ns,
+				created_at
+			)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		`,
+			versionID,
+			req.SourceID,
+			req.RelativePath,
+			incoming.Generation,
+			incoming.SHA256,
+			incoming.Size,
+			incoming.MtimeNS,
+			incoming.CtimeNS,
+			now,
+		)
+		if err != nil {
+			return result, fmt.Errorf("insert deduplicated ingested version: %w", err)
+		}
+
+		result.Disposition = ingestion.InitUploadCommittedDeduplicated
+		versionIDToString := versionID.String()
+		result.VersionID = &versionIDToString
+
+		if err := tx.Commit(ctx); err != nil {
+			return ingestion.InitUploadResult{}, fmt.Errorf("commit upload initialization: %w", err)
+		}
+		return result, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return result, fmt.Errorf("lookup content object: %w", err)
+	}
+
+	// ------------------------------------------------------------
+	// 6. Inspect the single reusable UPLOADING session.
+	//
+	// If its content is identical, it can be reused for the newer
+	// observation. If its content differs, the old session becomes
+	// SUPERSEDED and a new session is created.
+	//
+	// STAGED, COMMITTED and dead sessions are never modified here.
+	// ------------------------------------------------------------
+
+	// No committed object exists. Check whether an active transfer can be
+	// carried forward to this newer observation without losing its offset.
+	active, activeErr := loadActiveUpload(ctx, tx, req.SourceID, req.RelativePath)
+
+	if activeErr != nil && !errors.Is(activeErr, pgx.ErrNoRows) {
+		return result, fmt.Errorf("load active upload: %w", activeErr)
+	}
+
+	if activeErr == nil {
+		// If the session has expired we update it as expired and later create
+		// a new row
+		if !active.ExpiresAt.After(now) {
+			_, err = tx.Exec(ctx, `
+				UPDATE upload_sessions
+				SET state = 'EXPIRED', updated_at = $2
+				WHERE id = $1 AND state = 'UPLOADING'
+			`, active.ID, now)
+			if err != nil {
+				return result, fmt.Errorf("expire previous upload: %w", err)
+			}
+		} else if bytes.Equal(active.ExpectedSHA256, incoming.SHA256) &&
+			active.ExpectedSize == incoming.Size {
+			// Same bytes, newer observation. Keep the session, staging key,
+			// and durable offset; update only the observation and lease.
+			_, err = tx.Exec(ctx, `
+				UPDATE upload_sessions
+				SET observation_generation = $2,
+				    source_mtime_ns = $3,
+				    source_ctime_ns = $4,
+				    expires_at = $5,
+				    updated_at = $6
+				WHERE id = $1 AND state = 'UPLOADING'
+			`,
+				active.ID,
+				incoming.Generation,
+				incoming.MtimeNS,
+				incoming.CtimeNS,
+				now.Add(sessionTTL),
+				now,
+			)
+			if err != nil {
+				return result, fmt.Errorf("advance upload observation: %w", err)
+			}
+
+			active.ObservationGeneration = incoming.Generation
+			active.SourceMTimeNs = incoming.MtimeNS
+			active.SourceCTimeNs = incoming.CtimeNS
+			active.ExpiresAt = now.Add(sessionTTL)
+			active.UpdatedAt = now
+
+			result.Disposition = ingestion.InitUploadResumedSession
+			result.Session = &active
+
+			if err := tx.Commit(ctx); err != nil {
+				return ingestion.InitUploadResult{}, fmt.Errorf("commit upload initialization: %w", err)
+			}
+			return result, nil
+		} else {
+			if err := retireActiveUpload(ctx, tx, req.SourceID, req.RelativePath, now); err != nil {
+				return result, err
+			}
+		}
+	}
+
+	// ------------------------------------------------------------
+	// 7. No existing content object: create a fresh upload session.
+	//
+	// Session identity is a UUID. Staging identity is derived from
+	// that UUID. Both are new for every new transfer attempt.
+	// ------------------------------------------------------------
+
+	// Create a new session. The staging key is unique and stable for the
+	// lifetime of this session.
+	sessionID := uuid.New().String()
+	stagingKey := "staging/" + sessionID
+
+	session := ingestion.UploadSession{
+		ID:                    sessionID,
+		AgentID:               req.AgentID,
+		SourceID:              req.SourceID,
+		RelativePath:          req.RelativePath,
+		ObservationGeneration: incoming.Generation,
+		ExpectedSize:          req.ExpectedSize,
+		ExpectedSHA256:        append([]byte(nil), incoming.SHA256...),
+		SourceMTimeNs:         incoming.MtimeNS,
+		SourceCTimeNs:         incoming.CtimeNS,
+		DurableOffset:         0,
+		StagingKey:            stagingKey,
+		State:                 ingestion.UploadStateUploading,
+		ExpiresAt:             now.Add(sessionTTL),
+		CreatedAt:             now,
+		UpdatedAt:             now,
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO upload_sessions (
+			id,
+			agent_id,
+			source_id,
+			relative_path,
+			observation_generation,
+			expected_size,
+			expected_sha256,
+			source_mtime_ns,
+			source_ctime_ns,
+			durable_offset,
+			staging_key,
+			state,
+			expires_at,
+			created_at,
+			updated_at
+		)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,'UPLOADING',$11,$12,$12)
+	`,
+		session.ID,
+		session.AgentID,
+		session.SourceID,
+		session.RelativePath,
+		session.ObservationGeneration,
+		session.ExpectedSize,
+		session.ExpectedSHA256,
+		session.SourceMTimeNs,
+		session.SourceCTimeNs,
+		session.StagingKey,
+		session.ExpiresAt,
+		now,
 	)
 	if err != nil {
-		return UploadSession{}, err
+		return result, fmt.Errorf("insert upload session: %w", err)
 	}
 
-	if existing.AgentID != params.AgentID ||
-		existing.ExpectedSize != params.ExpectedSize ||
-		existing.StagingKey != params.StagingKey ||
-		!equalBytes(existing.ExpectedSHA256, params.ExpectedSHA256) {
-		return UploadSession{}, ErrConflict
+	result.Disposition = ingestion.InitUploadNewSession
+	result.Session = &session
+
+	if err := tx.Commit(ctx); err != nil {
+		return ingestion.InitUploadResult{}, fmt.Errorf("commit upload initialization: %w", err)
 	}
 
-	return existing, nil
+	return result, nil
+
 }
 
-func (r *UploadSessionRepo) getByObservation(
+func retireActiveUpload(
 	ctx context.Context,
+	tx pgx.Tx,
+	sourceID string,
+	relativePath string,
+	now time.Time,
+) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE upload_sessions
+		SET state = CASE
+				WHEN expires_at <= $3 THEN 'EXPIRED'
+				ELSE 'SUPERSEDED'
+			END,
+			updated_at = $3
+		WHERE source_id = $1
+		  AND relative_path = $2
+		  AND state = 'UPLOADING'
+	`, sourceID, relativePath, now)
+
+	if err != nil {
+		return fmt.Errorf("retire active upload session: %w", err)
+	}
+	return nil
+}
+
+func loadActiveUpload(
+	ctx context.Context,
+	tx pgx.Tx,
+	sourceID string,
+	relativePath string,
+) (ingestion.UploadSession, error) {
+	return scanUploadSession(tx.QueryRow(ctx, `
+		SELECT
+			id, agent_id, source_id, relative_path,
+			observation_generation, expected_size, expected_sha256,
+			source_mtime_ns, source_ctime_ns, durable_offset,
+			staging_key, state, expires_at, created_at, updated_at
+		FROM upload_sessions
+		WHERE source_id = $1
+		  AND relative_path = $2
+		  AND state = 'UPLOADING'
+		FOR UPDATE
+	`, sourceID, relativePath))
+}
+
+func loadSessionByGeneration(
+	ctx context.Context,
+	tx pgx.Tx,
 	sourceID string,
 	relativePath string,
 	generation int64,
-) (UploadSession, error) {
-	query := `
-		SELECT ` + uploadSessionColumns + `
+) (ingestion.UploadSession, error) {
+	return scanUploadSession(tx.QueryRow(ctx, `
+		SELECT
+			id, agent_id, source_id, relative_path,
+			observation_generation, expected_size, expected_sha256,
+			source_mtime_ns, source_ctime_ns, durable_offset,
+			staging_key, state, expires_at, created_at, updated_at
 		FROM upload_sessions
 		WHERE source_id = $1
 		  AND relative_path = $2
 		  AND observation_generation = $3
-	`
-
-	session, err := scanUploadSession(r.db.QueryRow(
-		ctx, query, sourceID, relativePath, generation,
-	))
-	if errors.Is(err, sql.ErrNoRows) {
-		return UploadSession{}, ErrNotFound
-	}
-	if err != nil {
-		return UploadSession{}, fmt.Errorf("get upload session by observation: %w", err)
-	}
-
-	return session, nil
+		FOR UPDATE
+	`, sourceID, relativePath, generation))
 }
 
-func (r *UploadSessionRepo) GetByID(ctx context.Context, id string) (UploadSession, error) {
-	query := `
-		SELECT ` + uploadSessionColumns + `
-		FROM upload_sessions
-		WHERE id = $1
-	`
-
-	session, err := scanUploadSession(r.db.QueryRow(
-		ctx, query, id,
-	))
-	if errors.Is(err, sql.ErrNoRows) {
-		return UploadSession{}, ErrNotFound
-	}
-	if err != nil {
-		return UploadSession{}, fmt.Errorf("get upload session: %w", err)
-	}
-
-	return session, nil
-}
-
-func (r *UploadSessionRepo) AdvanceDurableOffset(ctx context.Context, params AdvanceUploadOffsetParams) error {
-	if params.NewOffset <= params.ExpectedOffset {
-		return fmt.Errorf("new durable offset must be greater than expected offset")
-	}
-
-	result, err := r.db.Exec(ctx, `
-		UPDATE upload_sessions
-		SET durable_offset = $3, updated_at = NOW()
-		WHERE id = $1
-		  AND durable_offset = $2
-		  AND state = 'UPLOADING'
-		  AND $3 <= expected_size
-	`,
-		params.SessionID,
-		params.ExpectedOffset,
-		params.NewOffset,
-	)
-	if err != nil {
-		return fmt.Errorf("advance durable upload offset: %w", err)
-	}
-
-	rows := result.RowsAffected()
-
-	if rows == 1 {
-		return nil
-	}
-
-	// Make an exact retry idempotent. This is important when the
-	// database committed but the RPC response was lost.
-	var currentOffset int64
+func scanUploadSession(row pgx.Row) (ingestion.UploadSession, error) {
+	var s ingestion.UploadSession
 	var state string
 
-	err = r.db.QueryRow(ctx, `
-		SELECT durable_offset, state
-		FROM upload_sessions
-		WHERE id = $1
-	`, params.SessionID).Scan(&currentOffset, &state)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+	err := row.Scan(
+		&s.ID,
+		&s.AgentID,
+		&s.SourceID,
+		&s.RelativePath,
+		&s.ObservationGeneration,
+		&s.ExpectedSize,
+		&s.ExpectedSHA256,
+		&s.SourceMTimeNs,
+		&s.SourceCTimeNs,
+		&s.DurableOffset,
+		&s.StagingKey,
+		&state,
+		&s.ExpiresAt,
+		&s.CreatedAt,
+		&s.UpdatedAt,
+	)
 	if err != nil {
-		return fmt.Errorf("read current durable offset: %w", err)
+		return s, err
 	}
 
-	if currentOffset == params.NewOffset && state == "UPLOADING" {
-		return nil
-	}
-
-	return ErrConflict
+	s.State = ingestion.UploadState(state)
+	return s, nil
 }
-
-func (r *UploadSessionRepo) SetState(
-	ctx context.Context,
-	id string,
-	from UploadState,
-	to UploadState,
-) error {
-	result, err := r.db.Exec(ctx, `
-		UPDATE upload_sessions
-		SET state = $3, updated_at = NOW()
-		WHERE id = $1 AND state = $2
-	`, id, from, to)
-	if err != nil {
-		return fmt.Errorf("change upload session state: %w", err)
-	}
-
-	rows := result.RowsAffected()
-
-	if rows == 0 {
-		return ErrConflict
-	}
-
-	return nil
-}
-
-func (r *UploadSessionRepo) SetFailure(ctx context.Context, id string, code, reason string) error {
-	result, err := r.db.Exec(ctx, `
-		UPDATE upload_sessions
-		SET state = 'FAILED',
-		    last_error_code = $2,
-		    last_error_message = $3,
-		    retry_count = retry_count + 1,
-		    updated_at = NOW()
-		WHERE id = $1
-		  AND state NOT IN ('COMMITTED', 'EXPIRED')
-	`, id, code, reason)
-	if err != nil {
-		return fmt.Errorf("mark upload session failed: %w", err)
-	}
-
-	return affectedOne(result, "mark upload session failed")
-}
-
-func equalBytes(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-var _ UploadSessionRepository = (*UploadSessionRepo)(nil)

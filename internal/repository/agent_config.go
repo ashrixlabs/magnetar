@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+
+	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"math"
 )
 
 var (
@@ -20,9 +22,9 @@ type AgentConfigRepo struct {
 	db *pgxpool.Pool
 }
 
-func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (AgentConfig, error) {
+func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (management.AgentConfig, error) {
 	var (
-		result    AgentConfig
+		result    management.AgentConfig
 		createdAt pgtype.Timestamptz
 		updatedAt pgtype.Timestamptz
 	)
@@ -47,7 +49,7 @@ func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (Agent
 		&updatedAt,
 	)
 	if err != nil {
-		return AgentConfig{}, fmt.Errorf("get applied agent config: %w", err)
+		return management.AgentConfig{}, fmt.Errorf("get applied agent config: %w", err)
 	}
 
 	if result.Revision == 0 {
@@ -56,7 +58,7 @@ func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (Agent
 	}
 
 	if result.Config == nil {
-		return AgentConfig{}, fmt.Errorf(
+		return management.AgentConfig{}, fmt.Errorf(
 			"agent %s references missing applied config revision %d",
 			agentID,
 			result.Revision,
@@ -73,9 +75,9 @@ func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (Agent
 	return result, nil
 }
 
-func (r *AgentConfigRepo) GetLatest(ctx context.Context, agentID string) (AgentConfig, error) {
+func (r *AgentConfigRepo) GetLatest(ctx context.Context, agentID string) (management.AgentConfig, error) {
 	var (
-		result    AgentConfig
+		result    management.AgentConfig
 		createdAt pgtype.Timestamptz
 		updatedAt pgtype.Timestamptz
 	)
@@ -104,7 +106,7 @@ func (r *AgentConfigRepo) GetLatest(ctx context.Context, agentID string) (AgentC
 		&updatedAt,
 	)
 	if err != nil {
-		return AgentConfig{}, fmt.Errorf("get latest agent config: %w", err)
+		return management.AgentConfig{}, fmt.Errorf("get latest agent config: %w", err)
 	}
 
 	if createdAt.Valid {
@@ -118,15 +120,15 @@ func (r *AgentConfigRepo) GetLatest(ctx context.Context, agentID string) (AgentC
 	return result, nil
 }
 
-func (r *AgentConfigRepo) GetRevision(ctx context.Context, agentID string, revision int64) (AgentConfig, error) {
+func (r *AgentConfigRepo) GetRevision(ctx context.Context, agentID string, revision int64) (management.AgentConfig, error) {
 	if revision <= 0 {
-		return AgentConfig{}, errors.New(
+		return management.AgentConfig{}, errors.New(
 			"config revision must be greater than zero",
 		)
 	}
 
 	var (
-		result    AgentConfig
+		result    management.AgentConfig
 		createdAt pgtype.Timestamptz
 		updatedAt pgtype.Timestamptz
 	)
@@ -143,7 +145,7 @@ func (r *AgentConfigRepo) GetRevision(ctx context.Context, agentID string, revis
 		&updatedAt,
 	)
 	if err != nil {
-		return AgentConfig{}, fmt.Errorf("get agent config revision: %w", err)
+		return management.AgentConfig{}, fmt.Errorf("get agent config revision: %w", err)
 	}
 
 	if createdAt.Valid {
@@ -156,14 +158,14 @@ func (r *AgentConfigRepo) GetRevision(ctx context.Context, agentID string, revis
 	return result, nil
 }
 
-func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (AgentConfig, error) {
+func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (management.AgentConfig, error) {
 	if err := validateAgentConfig(config); err != nil {
-		return AgentConfig{}, err
+		return management.AgentConfig{}, err
 	}
 
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return AgentConfig{}, fmt.Errorf("begin config revision transaction: %w", err)
+		return management.AgentConfig{}, fmt.Errorf("begin config revision transaction: %w", err)
 	}
 	defer func() {
 		_ = tx.Rollback(context.Background())
@@ -179,7 +181,7 @@ func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, co
 		FOR UPDATE
 	`, agentID).Scan(&appliedRevision)
 	if err != nil {
-		return AgentConfig{}, fmt.Errorf("lock agent for config publication: %w", err)
+		return management.AgentConfig{}, fmt.Errorf("lock agent for config publication: %w", err)
 	}
 
 	var latestRevision int64
@@ -189,16 +191,16 @@ func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, co
 		WHERE agent_id = $1
 	`, agentID).Scan(&latestRevision)
 	if err != nil {
-		return AgentConfig{}, fmt.Errorf("get latest config revision: %w", err)
+		return management.AgentConfig{}, fmt.Errorf("get latest config revision: %w", err)
 	}
 
 	if latestRevision == math.MaxInt64 {
-		return AgentConfig{}, ErrConfigRevisionOverflow
+		return management.AgentConfig{}, ErrConfigRevisionOverflow
 	}
 
 	nextRevision := latestRevision + 1
 
-	var result AgentConfig
+	var result management.AgentConfig
 	var createdAt pgtype.Timestamptz
 	var updatedAt pgtype.Timestamptz
 
@@ -214,11 +216,11 @@ func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, co
 		&updatedAt,
 	)
 	if err != nil {
-		return AgentConfig{}, fmt.Errorf("insert agent config revision: %w", err)
+		return management.AgentConfig{}, fmt.Errorf("insert agent config revision: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return AgentConfig{}, fmt.Errorf("commit config revision: %w", err)
+		return management.AgentConfig{}, fmt.Errorf("commit config revision: %w", err)
 	}
 
 	if createdAt.Valid {

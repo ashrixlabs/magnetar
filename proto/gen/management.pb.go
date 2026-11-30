@@ -238,74 +238,6 @@ func (x *GetConfigResponse) GetNotModified() bool {
 	return false
 }
 
-type AgentConfig struct {
-	state                         protoimpl.MessageState `protogen:"open.v1"`
-	ScanIntervalSeconds           uint32                 `protobuf:"varint,1,opt,name=scan_interval_seconds,json=scanIntervalSeconds,proto3" json:"scan_interval_seconds,omitempty"`
-	ReconciliationIntervalSeconds uint32                 `protobuf:"varint,2,opt,name=reconciliation_interval_seconds,json=reconciliationIntervalSeconds,proto3" json:"reconciliation_interval_seconds,omitempty"`
-	MaxConcurrentUploads          uint32                 `protobuf:"varint,3,opt,name=max_concurrent_uploads,json=maxConcurrentUploads,proto3" json:"max_concurrent_uploads,omitempty"`
-	ChunkSizeBytes                uint32                 `protobuf:"varint,4,opt,name=chunk_size_bytes,json=chunkSizeBytes,proto3" json:"chunk_size_bytes,omitempty"`
-	unknownFields                 protoimpl.UnknownFields
-	sizeCache                     protoimpl.SizeCache
-}
-
-func (x *AgentConfig) Reset() {
-	*x = AgentConfig{}
-	mi := &file_management_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *AgentConfig) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*AgentConfig) ProtoMessage() {}
-
-func (x *AgentConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_management_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use AgentConfig.ProtoReflect.Descriptor instead.
-func (*AgentConfig) Descriptor() ([]byte, []int) {
-	return file_management_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *AgentConfig) GetScanIntervalSeconds() uint32 {
-	if x != nil {
-		return x.ScanIntervalSeconds
-	}
-	return 0
-}
-
-func (x *AgentConfig) GetReconciliationIntervalSeconds() uint32 {
-	if x != nil {
-		return x.ReconciliationIntervalSeconds
-	}
-	return 0
-}
-
-func (x *AgentConfig) GetMaxConcurrentUploads() uint32 {
-	if x != nil {
-		return x.MaxConcurrentUploads
-	}
-	return 0
-}
-
-func (x *AgentConfig) GetChunkSizeBytes() uint32 {
-	if x != nil {
-		return x.ChunkSizeBytes
-	}
-	return 0
-}
-
 var File_management_proto protoreflect.FileDescriptor
 
 const file_management_proto_rawDesc = "" +
@@ -326,12 +258,7 @@ const file_management_proto_rawDesc = "" +
 	"configJson\x129\n" +
 	"\n" +
 	"updated_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12!\n" +
-	"\fnot_modified\x18\x04 \x01(\bR\vnotModified\"\xe9\x01\n" +
-	"\vAgentConfig\x122\n" +
-	"\x15scan_interval_seconds\x18\x01 \x01(\rR\x13scanIntervalSeconds\x12F\n" +
-	"\x1freconciliation_interval_seconds\x18\x02 \x01(\rR\x1dreconciliationIntervalSeconds\x124\n" +
-	"\x16max_concurrent_uploads\x18\x03 \x01(\rR\x14maxConcurrentUploads\x12(\n" +
-	"\x10chunk_size_bytes\x18\x04 \x01(\rR\x0echunkSizeBytes2\x93\x01\n" +
+	"\fnot_modified\x18\x04 \x01(\bR\vnotModified2\x93\x01\n" +
 	"\x11ManagementService\x12>\n" +
 	"\tHeartbeat\x12\x17.proto.HeartbeatRequest\x1a\x18.proto.HeartbeatResponse\x12>\n" +
 	"\tGetConfig\x12\x17.proto.GetConfigRequest\x1a\x18.proto.GetConfigResponseB,Z*github.com/ashrixlabs/magnetar/proto;protob\x06proto3"
@@ -348,20 +275,19 @@ func file_management_proto_rawDescGZIP() []byte {
 	return file_management_proto_rawDescData
 }
 
-var file_management_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_management_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_management_proto_goTypes = []any{
 	(*HeartbeatRequest)(nil),      // 0: proto.HeartbeatRequest
 	(*HeartbeatResponse)(nil),     // 1: proto.HeartbeatResponse
 	(*GetConfigRequest)(nil),      // 2: proto.GetConfigRequest
 	(*GetConfigResponse)(nil),     // 3: proto.GetConfigResponse
-	(*AgentConfig)(nil),           // 4: proto.AgentConfig
-	(*AgentHealth)(nil),           // 5: proto.AgentHealth
-	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
+	(*AgentHealth)(nil),           // 4: proto.AgentHealth
+	(*timestamppb.Timestamp)(nil), // 5: google.protobuf.Timestamp
 }
 var file_management_proto_depIdxs = []int32{
-	5, // 0: proto.HeartbeatRequest.health:type_name -> proto.AgentHealth
-	6, // 1: proto.HeartbeatResponse.server_time:type_name -> google.protobuf.Timestamp
-	6, // 2: proto.GetConfigResponse.updated_at:type_name -> google.protobuf.Timestamp
+	4, // 0: proto.HeartbeatRequest.health:type_name -> proto.AgentHealth
+	5, // 1: proto.HeartbeatResponse.server_time:type_name -> google.protobuf.Timestamp
+	5, // 2: proto.GetConfigResponse.updated_at:type_name -> google.protobuf.Timestamp
 	0, // 3: proto.ManagementService.Heartbeat:input_type -> proto.HeartbeatRequest
 	2, // 4: proto.ManagementService.GetConfig:input_type -> proto.GetConfigRequest
 	1, // 5: proto.ManagementService.Heartbeat:output_type -> proto.HeartbeatResponse
@@ -385,7 +311,7 @@ func file_management_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_management_proto_rawDesc), len(file_management_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

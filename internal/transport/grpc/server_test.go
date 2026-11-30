@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
@@ -61,31 +62,49 @@ func (m *mockManagementService) GetConfig(
     return m.configResult, m.configErr
 }
 
+type uploadOpenerStub struct {
+	called bool
+	agent  string
+	req    ingestion.InitUploadRequest
+	result ingestion.InitUploadResult
+	err    error
+}
+
+func (s *uploadOpenerStub) OpenOrResumeUpload(
+	_ context.Context,
+	req ingestion.InitUploadRequest,
+) (ingestion.InitUploadResult, error) {
+	s.called = true
+	s.agent = req.AgentID
+	s.req = req
+	return s.result, s.err
+}
+
 
 // fakeAgentAuthenticator implements interceptors.AgentAuthenticator.
 type fakeAgentAuthenticator struct {
-	agent             repository.Agent
+	agent             agent.Agent
 	err               error
 	credentialForTest string
 }
 
 
 // GetAgentByCredentialHash implements [grpc.AgentAuthenticator].
-func (f *fakeAgentAuthenticator) GetAgentByCredentialHash(ctx context.Context, hash string) (repository.Agent, error) {
+func (f *fakeAgentAuthenticator) GetAgentByCredentialHash(ctx context.Context, hash string) (agent.Agent, error) {
 	return f.GetByCredentialHash(ctx,hash)
 }
 
 func (f *fakeAgentAuthenticator) GetByCredentialHash(
 	_ context.Context,
 	hash string,
-) (repository.Agent, error) {
+) (agent.Agent, error) {
 	expectedHash, err := agent.CredentialHash(f.credentialForTest)
 	if err != nil {
-		return repository.Agent{}, err
+		return agent.Agent{}, err
 	}
 
 	if hash != string(expectedHash) {
-		return repository.Agent{}, repository.ErrNotFound
+		return agent.Agent{}, repository.ErrNotFound
 	}
 
 	return f.agent, f.err
@@ -110,10 +129,10 @@ func newTestGRPCServer(t *testing.T) *testGRPCServer {
 	}
 
 	agentService := &fakeAgentAuthenticator{
-		agent: repository.Agent{
+		agent: agent.Agent{
 			ID:     "test-agent-id",
 			Name:   "test-agent",
-			Status: repository.AgentStatusActive,
+			Status: agent.AgentStatusActive,
 			CredentialExpiresAt: time.Now().Add(30 *time.Second),
 		},
 		credentialForTest: issued.Plaintext,
@@ -128,7 +147,7 @@ func newTestGRPCServer(t *testing.T) *testGRPCServer {
 		slog.Default(),
 		agentService,
 		grpcTransport.NewManagementHandler(&mockManagementService{}), 
-		grpcTransport.NewIngestionHandler(),
+		grpcTransport.NewIngestionHandler(&uploadOpenerStub{}),
 	)
 
 	serveErr := make(chan error, 1)
@@ -258,9 +277,8 @@ func TestGRPCServer_IngestionServiceRegistered(t *testing.T) {
 			SourceId:              "test-source",
 			RelativePath:          "documents/example.pdf",
 			ObservationGeneration: 1,
-			FileSize:              100,
-			Sha256:                make([]byte, 32),
-			ChunkSize:             1024,
+			ExpectedSize:              100,
+			ExpectedSha256:                make([]byte, 32),
 		},
 		grpc.Header(&header),
 	)

@@ -65,12 +65,13 @@ CREATE TABLE upload_sessions (
     source_ctime_ns        BIGINT NOT NULL,
     durable_offset BIGINT NOT NULL DEFAULT 0 CHECK (durable_offset >= 0),
     staging_key TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'UPLOADING' CHECK (state IN ('UPLOADING', 'STAGED', 'COMMITTED', 'REJECTED', 'EXPIRED')),
+    state TEXT NOT NULL DEFAULT 'UPLOADING' CHECK (state IN ('UPLOADING', 'SUPERSEDED', 'STAGED', 'COMMITTED', 'REJECTED', 'EXPIRED')),
     retry_count            INTEGER NOT NULL DEFAULT 0,
     next_retry_at          TIMESTAMPTZ,
     last_attempt_at        TIMESTAMPTZ,
     last_error_code        TEXT NOT NULL DEFAULT '',
     last_error_message     TEXT NOT NULL DEFAULT '',
+    staging_deleted_at TIMESTAMPTZ,
     expires_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -87,6 +88,21 @@ CREATE TABLE upload_sessions (
 
 CREATE INDEX idx_upload_sessions_promote ON upload_sessions(state, next_retry_at, created_at) WHERE state = 'STAGED';
 
+CREATE UNIQUE INDEX upload_sessions_one_uploading
+    ON upload_sessions (source_id, relative_path)
+    WHERE state = 'UPLOADING';
+
+CREATE INDEX upload_sessions_expiry_idx
+    ON upload_sessions (expires_at)
+    WHERE state = 'UPLOADING';
+
+CREATE INDEX upload_sessions_cleanup_idx
+    ON upload_sessions (updated_at)
+    WHERE state IN ('EXPIRED', 'SUPERSEDED', 'REJECTED')
+      AND staging_deleted_at IS NULL;
+
+
+
 
 CREATE TABLE ingested_versions (
     id UUID PRIMARY KEY,
@@ -95,6 +111,8 @@ CREATE TABLE ingested_versions (
     relative_path TEXT NOT NULL,
     observation_generation BIGINT NOT NULL CHECK (observation_generation > 0),
     content_sha256 BYTEA NOT NULL REFERENCES content_objects(content_sha256),
+    source_mtime_ns BIGINT NOT NULL,
+    source_ctime_ns BIGINT NOT NULL,
     size_bytes BIGINT NOT NULL CHECK (size_bytes >= 0),
     committed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 

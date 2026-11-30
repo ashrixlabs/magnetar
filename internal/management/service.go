@@ -6,33 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/ashrixlabs/magnetar/internal/repository"
 )
 
-var ErrKnownRevisionAhead = errors.New("known configuration revision is ahead of assigned revision")
 
-type HeartbeatResult struct {
-	ServerTime           time.Time
-	LatestConfigRevision int64
-}
-
-type ConfigResult struct {
-	Revision    int64
-	Config      json.RawMessage
-	UpdatedAt   time.Time
-	NotModified bool
-}
-
-type AgentRepository interface {
-	UpdateLastSeen(ctx context.Context, agentID string, at time.Time) error
-}
-
-type AgentConfigRepository interface {
-	GetLatest(ctx context.Context, agentID string) (repository.AgentConfig, error)
-	UpdateAppliedRevision(ctx context.Context, agentID string, appliedRevision int64) error
-	CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (repository.AgentConfig, error)
-}
 
 type Service struct {
 	configs AgentConfigRepository
@@ -124,36 +100,36 @@ func (s *Service) GetConfig(ctx context.Context, agentID string, knownRevision i
 
 // SetConfig creates and assigns a complete configuration snapshot.
 // This is intended for trusted operator-side application code.
-func (s *Service) SetConfig(ctx context.Context, agentID string, config json.RawMessage) (repository.AgentConfig, error) {
+func (s *Service) SetConfig(ctx context.Context, agentID string, config json.RawMessage) (AgentConfig, error) {
 	if agentID == "" {
-		return repository.AgentConfig{}, errors.New(
+		return AgentConfig{}, errors.New(
 			"agent ID cannot be empty",
 		)
 	}
 
 	if len(config) == 0 || len(config) > maxConfigSize {
-		return repository.AgentConfig{}, fmt.Errorf(
+		return AgentConfig{}, fmt.Errorf(
 			"configuration size must be between 1 and %d bytes",
 			maxConfigSize,
 		)
 	}
 
 	if !json.Valid(config) {
-		return repository.AgentConfig{}, errors.New(
+		return AgentConfig{}, errors.New(
 			"invalid configuration JSON",
 		)
 	}
 
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(config, &object); err != nil || object == nil {
-		return repository.AgentConfig{}, errors.New(
+		return AgentConfig{}, errors.New(
 			"configuration must be a JSON object",
 		)
 	}
 
 	result, err := s.configs.CreateRevision(ctx, agentID, config)
 	if err != nil {
-		return repository.AgentConfig{}, fmt.Errorf(
+		return AgentConfig{}, fmt.Errorf(
 			"create agent config revision: %w", err,
 		)
 	}

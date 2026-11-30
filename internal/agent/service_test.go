@@ -9,49 +9,49 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/config"
-	"github.com/ashrixlabs/magnetar/internal/repository"
+	// "github.com/ashrixlabs/magnetar/internal/repository"
 )
 
 type fakeAgentRepository struct {
-	createdParams repository.CreateAgentParams
-	agents        []repository.Agent
+	createdParams CreateAgentParams
+	agents        []Agent
 	createErr     error
 	createCalls   int
 }
 
 func (f *fakeAgentRepository) Create(
 	_ context.Context,
-	params repository.CreateAgentParams,
+	params CreateAgentParams,
 	credentialHash []byte,
 ) error {
 	f.createCalls++
 	f.createdParams = params
-	f.agents = append(f.agents, repository.Agent{ID: params.ID, Name: params.Name, CredentialHash: credentialHash, CredentialExpiresAt: params.CredentialExpiresAt, Status: "ACTIVE"})
+	f.agents = append(f.agents, Agent{ID: params.ID, Name: params.Name, CredentialHash: credentialHash, CredentialExpiresAt: params.CredentialExpiresAt, Status: "ACTIVE"})
 	return f.createErr
 }
 
 func (f *fakeAgentRepository) GetByID(
 	ctx context.Context,
 	id string,
-) (repository.Agent, error) {
+) (Agent, error) {
 	for _, ag := range f.agents {
 		if ag.ID == id {
 			return ag, nil
 		}
 	}
-	return repository.Agent{}, repository.ErrNotFound
+	return Agent{}, ErrNotFound
 }
 
 func (f *fakeAgentRepository) GetByCredentialHash(
 	ctx context.Context,
 	hash []byte,
-) (repository.Agent, error) {
+) (Agent, error) {
 	for _, ag := range f.agents {
 		if string(ag.CredentialHash) == string(hash) {
 			return ag, nil
 		}
 	}
-	return repository.Agent{}, repository.ErrNotFound
+	return Agent{}, ErrNotFound
 }
 
 func (f *fakeAgentRepository) UpdateLastSeen(
@@ -65,13 +65,13 @@ func (f *fakeAgentRepository) UpdateLastSeen(
 func (f *fakeAgentRepository) SetStatus(
 	context.Context,
 	string,
-	repository.AgentStatus,
+	AgentStatus,
 ) error {
 	return nil
 }
 func (f *fakeAgentRepository) RotateCredential(
 	ctx context.Context,
-	repo repository.RotateAgentCredentialParams,
+	repo RotateAgentCredentialParams,
 ) error {
 	for i := range f.agents {
 		if f.agents[i].ID == repo.ID {
@@ -145,7 +145,7 @@ func TestCredentialIssuer_Create(t *testing.T) {
 				)
 			}
 
-			if result.Status != repository.AgentStatusActive {
+			if result.Status != AgentStatusActive {
 				t.Fatalf(
 					"agent status = %q, want ACTIVE",
 					result.Status,
@@ -235,7 +235,7 @@ func TestRotateReplacesCredential(t *testing.T) {
 	t.Log(oldVerifier)
 	t.Log(newVerifier)
 
-	if _, err := repo.GetByCredentialHash(t.Context(), oldVerifier); !errors.Is(err, repository.ErrNotFound) {
+	if _, err := repo.GetByCredentialHash(t.Context(), oldVerifier); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("old credential should no longer resolve: %v", err)
 	}
 

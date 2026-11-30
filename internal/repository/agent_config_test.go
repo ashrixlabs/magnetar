@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"sort"
 	"sync"
 
@@ -14,23 +16,60 @@ import (
 
 	"uuid"
 
+	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/database"
+	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func openTestDB(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+
+	dsn := os.Getenv("MAGNETAR_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("MAGNETAR_TEST_DATABASE_URL is not set")
+	}
+
+	db, err := database.Open(t.Context(), database.Config{
+		DSN:             dsn,
+		MaxOpenConns:    10,
+		MaxIdleConns:    5,
+		ConnMaxLifetime: 30 * time.Minute,
+		ConnMaxIdleTime: 5 * time.Minute,
+		PingTimeout:     5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+
+	if err := database.Migrate(ctx, db, slog.Default()); err != nil {
+		db.Close()
+		t.Fatalf("migrate test database: %v", err)
+	}
+
+	t.Cleanup(func() {
+		db.Close()
+	})
+
+	return db
+}
 
 func createAgentConfigTestAgent(
 	t *testing.T,
 	ctx context.Context,
 	db *pgxpool.Pool,
-repos *Repositories,
+	repos *Repositories,
 ) string {
 	t.Helper()
 
 	agentID := uuid.New().String()
 	hash := sha256.Sum256([]byte(uuid.New().String()))
 
-	err := repos.Agents.Create(ctx, CreateAgentParams{
+	err := repos.Agents.Create(ctx, agent.CreateAgentParams{
 		ID:   agentID,
 		Name: "agent-config-integration-test",
 	}, hash[:])
@@ -56,7 +95,7 @@ repos *Repositories,
 	return agentID
 }
 
-func newAgentConfigTestContext(t *testing.T) (*pgxpool.Pool,context.Context,*Repositories) {
+func newAgentConfigTestContext(t *testing.T) (*pgxpool.Pool, context.Context, *Repositories) {
 	t.Helper()
 
 	db := openTestDB(t)
@@ -72,7 +111,7 @@ func newAgentConfigTestContext(t *testing.T) (*pgxpool.Pool,context.Context,*Rep
 	return db, ctx, repos
 }
 
-func assertConfigName(t *testing.T,config AgentConfig,expected string) {
+func assertConfigName(t *testing.T, config management.AgentConfig, expected string) {
 	t.Helper()
 
 	var got struct {
@@ -88,7 +127,7 @@ func assertConfigName(t *testing.T,config AgentConfig,expected string) {
 	}
 }
 
-func assertAppliedRevision(t *testing.T,ctx context.Context,db *pgxpool.Pool,agentID string,expected int64) {
+func assertAppliedRevision(t *testing.T, ctx context.Context, db *pgxpool.Pool, agentID string, expected int64) {
 	t.Helper()
 
 	var got int64
@@ -196,7 +235,6 @@ func TestAgentConfig_GetApplied(t *testing.T) {
 	assertAppliedRevision(t, ctx, db, agentID, 1)
 }
 
-
 func TestAgentConfig_GetLatest(t *testing.T) {
 	db, ctx, repos := newAgentConfigTestContext(t)
 	agentID := createAgentConfigTestAgent(t, ctx, db, repos)
@@ -255,7 +293,6 @@ func TestAgentConfig_GetRevision(t *testing.T) {
 
 	assertConfigName(t, got, "revision-1")
 }
-
 
 func TestAgentConfig_UpdateAppliedRevision(t *testing.T) {
 	db, ctx, repos := newAgentConfigTestContext(t)
@@ -335,7 +372,6 @@ func TestAgentConfig_UpdateAppliedRevision_NoRegression(t *testing.T) {
 	assertAppliedRevision(t, ctx, db, agentID, 3)
 }
 
-
 func TestAgentConfig_UpdateAppliedRevision_UnpublishedRevision(t *testing.T) {
 	db, ctx, repos := newAgentConfigTestContext(t)
 	agentID := createAgentConfigTestAgent(t, ctx, db, repos)
@@ -356,7 +392,6 @@ func TestAgentConfig_UpdateAppliedRevision_UnpublishedRevision(t *testing.T) {
 
 	assertAppliedRevision(t, ctx, db, agentID, 0)
 }
-
 
 func TestAgentConfig_ConcurrentCreateRevision(t *testing.T) {
 	db := openTestDB(t)
@@ -446,8 +481,6 @@ func TestAgentConfig_ConcurrentCreateRevision(t *testing.T) {
 
 	assertAppliedRevision(t, ctx, db, agentID, 0)
 }
-
-
 
 func TestAgentConfig_UnknownAgent(t *testing.T) {
 	_, ctx, repos := newAgentConfigTestContext(t)

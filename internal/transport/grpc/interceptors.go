@@ -110,7 +110,7 @@ func RecoveryUnary(logger *slog.Logger) grpc.UnaryServerInterceptor {
 const authorizationHeader = "authorization"
 
 type AgentAuthenticator interface {
-	GetAgentByCredentialHash(ctx context.Context, hash string) (repository.Agent, error)
+	GetAgentByCredentialHash(ctx context.Context, hash string) (agent.Agent, error)
 }
 
 func AuthenticationUnary(authenticator AgentAuthenticator, now func() time.Time) grpc.UnaryServerInterceptor {
@@ -156,7 +156,7 @@ func AuthenticationUnary(authenticator AgentAuthenticator, now func() time.Time)
 			)
 		}
 
-		if agentbyHash.Status != repository.AgentStatusActive {
+		if agentbyHash.Status != agent.AgentStatusActive {
 			return nil, status.Error(
 				codes.Unauthenticated,
 				"invalid authentication credentials",

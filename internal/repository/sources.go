@@ -5,9 +5,40 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type CreateSourceParams struct {
+	ID              string
+	AgentID         string
+	Name            string
+	RootPathLabel   string
+	ScanIntervalSec int32
+	MaxFileBytes    int64
+}
+
+type Source struct {
+	ID              string
+	AgentID         string
+	Name            string
+	RootPathLabel   string
+	Enabled         bool
+	ScanIntervalSec int32
+	MaxFileBytes    int64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type SourceRepository interface {
+	Create(ctx context.Context, params CreateSourceParams) error
+	GetByID(ctx context.Context, id string) (Source, error)
+	ListByAgent(ctx context.Context, agentID string) ([]Source, error)
+	SetEnabled(ctx context.Context, id string, enabled bool) error
+}
+
+
 
 type SourceRepo struct {
 	db *pgxpool.Pool

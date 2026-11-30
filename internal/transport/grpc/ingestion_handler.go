@@ -4,47 +4,60 @@ import (
 	"context"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
+	proto "github.com/ashrixlabs/magnetar/proto/gen"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+type UploadOpener interface {
+	OpenOrResumeUpload(ctx context.Context,req ingestion.InitUploadRequest) (ingestion.InitUploadResult, error)
+}
 
 type IngestionHandler struct {
 	pb.UnimplementedIngestionServiceServer
+	uploads UploadOpener
 }
 
-func NewIngestionHandler() *IngestionHandler {
-	return &IngestionHandler{}
+func NewIngestionHandler(uploads UploadOpener) *IngestionHandler {
+	return &IngestionHandler{uploads: uploads}
 }
 
 func (h *IngestionHandler) OpenOrResumeUpload(ctx context.Context, req *pb.OpenOrResumeUploadRequest) (*pb.OpenOrResumeUploadResponse, error) {
+
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
 
 	principal, err := agent.PrincipalFromContext(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "unauthenticated")
 	}
 
-	// The authenticated identity is authoritative.
-	_ = principal.AgentID
+	if principal.AgentID == "" || req.SourceId == "" {
+		return nil, status.Error(codes.Unauthenticated, "invalid authenticated principal")
+	}
 
-	// Resolve the source using both its ID and the authenticated agent ID.
-	// source, err := s.sources.GetByIDAndAgentID(
-	//     ctx,
-	//     req.GetSourceId(),
-	//     agentID,
-	// )
-	// if err != nil {
-	//     if errors.Is(err, repository.ErrNotFound) {
-	//         return nil, status.Error(codes.NotFound, "source not found")
-	//     }
-	//     return nil, status.Error(codes.Internal, "internal error")
-	// }
+	domainReq := ingestion.InitUploadRequest{
+		AgentID: principal.AgentID,
+		SourceID:              req.SourceId,
+		RelativePath:          req.GetRelativePath(),
+		ObservationGeneration: req.GetObservationGeneration(),
+		ExpectedSize:          req.ExpectedSize,
+		ExpectedSHA256:        req.ExpectedSha256,
+		SourceMtimeNS:         req.GetSourceMtimeNs(),
+		SourceCtimeNS:         req.GetSourceCtimeNs(),
+	}
 
-	// // Continue using source and agentID, not a client-supplied agent ID.
-	// _ = source
+	result, err := h.uploads.OpenOrResumeUpload(ctx, domainReq)
+	if err != nil {
+		return nil, mapUploadError(err)
+	}
 
-	return nil, status.Error(codes.Unimplemented, "not implemented")
+	return uploadResultToProto(result), status.Error(codes.Unimplemented, "not implemented")
 }
 
 func (h *IngestionHandler) UploadChunk(ctx context.Context, req *pb.UploadChunkRequest) (*pb.UploadChunkResponse, error) {
@@ -68,4 +81,37 @@ func (h *IngestionHandler) FinalizeUpload(ctx context.Context, req *pb.FinalizeU
 	// The authenticated identity is authoritative.
 	_ = principal.AgentID
 	return nil, status.Error(codes.Unimplemented, "not implemented")
+}
+
+
+
+func uploadResultToProto(result ingestion.InitUploadResult) *proto.OpenOrResumeUploadResponse {
+	resp := &proto.OpenOrResumeUploadResponse{}
+
+	switch result.Disposition {
+	case ingestion.InitUploadNewSession:
+		resp.Disposition = proto.OpenOrResumeUploadResponse_NEW_SESSION
+	case ingestion.InitUploadResumedSession:
+		resp.Disposition = proto.OpenOrResumeUploadResponse_RESUMED_SESSION
+	case ingestion.InitUploadAlreadyCommitted:
+		resp.Disposition = proto.OpenOrResumeUploadResponse_ALREADY_COMMITTED
+	case ingestion.InitUploadCommittedDeduplicated:
+		resp.Disposition = proto.OpenOrResumeUploadResponse_COMMITTED_DEDUPLICATED
+	}
+
+	if result.Session != nil {
+		resp.SessionId = result.Session.ID
+		resp.DurableOffset = result.Session.DurableOffset
+		resp.State = string(result.Session.State)
+
+		if !result.Session.ExpiresAt.IsZero() {
+			resp.ExpiresAt = timestamppb.New(result.Session.ExpiresAt)
+		}
+	}
+
+	if result.VersionID != nil {
+		resp.VersionId = *result.VersionID
+	}
+
+	return resp
 }

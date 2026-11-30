@@ -10,7 +10,7 @@ import (
 
 	// "github.com/ashrixlabs/magnetar/internal/auth"
 	"github.com/ashrixlabs/magnetar/internal/config"
-	"github.com/ashrixlabs/magnetar/internal/repository"
+	// "github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/google/uuid"
 )
 
@@ -24,21 +24,14 @@ type IssuedCredential struct {
 }
 
 type AgentService struct {
-	agents  repository.AgentRepository
+	agents  AgentRepository
 	credTTL time.Duration
 	now     func() time.Time
 }
 
-type IssuedAgent struct {
-	ID                  string
-	Name                string
-	Status              repository.AgentStatus
-	CredentialText      string
-	CredentialHash      []byte
-	CredentialExpiresAt time.Time
-}
 
-func NewAgentService(agents repository.AgentRepository, cfg config.AgentConfig) *AgentService {
+
+func NewAgentService(agents AgentRepository, cfg config.AgentConfig) *AgentService {
 	return &AgentService{agents: agents, credTTL: time.Duration(cfg.CredentialTTL), now: time.Now}
 }
 
@@ -57,7 +50,7 @@ func (i *AgentService) Create(ctx context.Context, name string) (IssuedAgent, er
 
 	agentID := uuid.NewString()
 
-	params := repository.CreateAgentParams{
+	params := CreateAgentParams{
 		ID:                  agentID,
 		Name:                name,
 		CredentialExpiresAt: expiresAt,
@@ -70,16 +63,16 @@ func (i *AgentService) Create(ctx context.Context, name string) (IssuedAgent, er
 	return IssuedAgent{
 		ID:                  agentID,
 		Name:                name,
-		Status:              repository.AgentStatusActive,
+		Status:              AgentStatusActive,
 		CredentialText:      issued.Plaintext,
 		CredentialHash:      issued.Hash,
 		CredentialExpiresAt: expiresAt,
 	}, nil
 }
 
-func (i *AgentService) GetAgentByCredentialHash(ctx context.Context, hash string) (repository.Agent, error) {
+func (i *AgentService) GetAgentByCredentialHash(ctx context.Context, hash string) (Agent, error) {
 	if ctx.Err() != nil {
-		return repository.Agent{}, ctx.Err()
+		return Agent{}, ctx.Err()
 	}
 	return i.GetAgentByCredentialHash(ctx, hash)
 }
@@ -96,7 +89,7 @@ func (i *AgentService) Rotate(ctx context.Context, agentID string) (string, erro
 		return "", fmt.Errorf("get agent: %w", err)
 	}
 
-	if agent.Status != repository.AgentStatusActive {
+	if agent.Status != AgentStatusActive {
 		return "", ErrAgentDisabled
 	}
 
@@ -109,7 +102,7 @@ func (i *AgentService) Rotate(ctx context.Context, agentID string) (string, erro
 
 	err = i.agents.RotateCredential(
 		ctx,
-		repository.RotateAgentCredentialParams{
+		RotateAgentCredentialParams{
 			ID:                  agentID,
 			CredentialHash:      issued.Hash,
 			CredentialExpiresAt: expiresAt,

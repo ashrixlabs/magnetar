@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	agentSvc "github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -15,7 +16,7 @@ type AgentRepo struct {
 	db *pgxpool.Pool
 }
 
-func (r *AgentRepo) Create(ctx context.Context, params CreateAgentParams, credentialHash []byte) error {
+func (r *AgentRepo) Create(ctx context.Context, params agentSvc.CreateAgentParams, credentialHash []byte) error {
 	const query = `
 		INSERT INTO agents (
 			id, name, credential_hash, credential_expires_at
@@ -37,7 +38,7 @@ func (r *AgentRepo) Create(ctx context.Context, params CreateAgentParams, creden
 	return nil
 }
 
-func (r *AgentRepo) GetByID(ctx context.Context, id string) (Agent, error) {
+func (r *AgentRepo) GetByID(ctx context.Context, id string) (agentSvc.Agent, error) {
 	const query = `
 		SELECT
 			id, name, credential_hash,credential_expires_at, status,
@@ -49,7 +50,7 @@ func (r *AgentRepo) GetByID(ctx context.Context, id string) (Agent, error) {
 	return r.get(ctx, query, id)
 }
 
-func (r *AgentRepo) GetByCredentialHash(ctx context.Context, hash []byte) (Agent, error) {
+func (r *AgentRepo) GetByCredentialHash(ctx context.Context, hash []byte) (agentSvc.Agent, error) {
 	const query = `
 		SELECT
 			id, name, credential_hash, credential_expires_at, status,
@@ -60,8 +61,8 @@ func (r *AgentRepo) GetByCredentialHash(ctx context.Context, hash []byte) (Agent
 	return r.get(ctx, query, hash)
 }
 
-func (r *AgentRepo) get(ctx context.Context, query string, args ...any) (Agent, error) {
-	var agent Agent
+func (r *AgentRepo) get(ctx context.Context, query string, args ...any) (agentSvc.Agent, error) {
+	var agent agentSvc.Agent
 	var status string
 	var lastSeen sql.NullTime
 
@@ -77,13 +78,13 @@ func (r *AgentRepo) get(ctx context.Context, query string, args ...any) (Agent, 
 		&agent.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Agent{}, ErrNotFound
+		return agentSvc.Agent{}, ErrNotFound
 	}
 	if err != nil {
-		return Agent{}, fmt.Errorf("get agent: %w", err)
+		return agentSvc.Agent{}, fmt.Errorf("get agent: %w", err)
 	}
 
-	agent.Status = AgentStatus(status)
+	agent.Status = agentSvc.AgentStatus(status)
 	if lastSeen.Valid {
 		agent.LastSeenAt = &lastSeen.Time
 	}
@@ -104,8 +105,8 @@ func (r *AgentRepo) UpdateLastSeen(ctx context.Context, id string, at time.Time)
 	return affectedOne(result, "update agent last seen")
 }
 
-func (r *AgentRepo) SetStatus(ctx context.Context, id string, status AgentStatus) error {
-	if status != AgentStatusActive && status != AgentStatusDisabled {
+func (r *AgentRepo) SetStatus(ctx context.Context, id string, status agentSvc.AgentStatus) error {
+	if status != agentSvc.AgentStatusActive && status != agentSvc.AgentStatusDisabled {
 		return fmt.Errorf("invalid agent status %q", status)
 	}
 
@@ -122,7 +123,7 @@ func (r *AgentRepo) SetStatus(ctx context.Context, id string, status AgentStatus
 	return affectedOne(result, "set agent status")
 }
 
-func (r *AgentRepo) RotateCredential(ctx context.Context, params RotateAgentCredentialParams) error {
+func (r *AgentRepo) RotateCredential(ctx context.Context, params agentSvc.RotateAgentCredentialParams) error {
 
 	result, err := r.db.Exec(ctx, `
 		UPDATE agents
@@ -136,5 +137,3 @@ func (r *AgentRepo) RotateCredential(ctx context.Context, params RotateAgentCred
 
 	return affectedOne(result, "rotate agent credential")
 }
-
-var _ AgentRepository = (*AgentRepo)(nil)

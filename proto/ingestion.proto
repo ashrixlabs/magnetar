@@ -8,37 +8,40 @@ import "google/protobuf/timestamp.proto";
 
 service IngestionService {
   rpc OpenOrResumeUpload(OpenOrResumeUploadRequest)
-      returns (OpenOrResumeUploadResponse);
+  returns (OpenOrResumeUploadResponse);
 
   rpc UploadChunk(UploadChunkRequest)
-      returns (UploadChunkResponse);
+  returns (UploadChunkResponse);
 
   rpc FinalizeUpload(FinalizeUploadRequest)
-      returns (FinalizeUploadResponse);
+  returns (FinalizeUploadResponse);
 }
 
 message OpenOrResumeUploadRequest {
-  string source_id = 1;
-  string relative_path = 2;
-
-  uint64 observation_generation = 3;
-
-  uint64 file_size = 4;
-
-  // SHA-256 digest: exactly 32 bytes.
-  bytes sha256 = 5;
-
-  uint32 chunk_size = 6;
+  string source_id              = 1;
+  string relative_path          = 2;
+  int64  observation_generation = 3;
+  int64  expected_size          = 4;
+  bytes  expected_sha256        = 5;
+  int64  source_mtime_ns        = 6;
+  int64  source_ctime_ns        = 7;
 }
 
 message OpenOrResumeUploadResponse {
-  string upload_session_id = 1;
+  enum Disposition {
+    DISPOSITION_UNSPECIFIED = 0;
+    NEW_SESSION             = 1;
+    RESUMED_SESSION         = 2;
+    ALREADY_COMMITTED       = 3;
+    COMMITTED_DEDUPLICATED  = 4;
+  }
 
-  uint64 durable_offset = 2;
-
-  uint32 chunk_size = 3;
-
-  UploadState state = 4;
+  Disposition               disposition    = 1;
+  string                    session_id     = 2;
+  int64                     durable_offset = 3;
+  string                    state          = 4;
+  google.protobuf.Timestamp expires_at     = 5;
+  string                    version_id     = 6;
 }
 
 message UploadChunkRequest {

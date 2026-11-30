@@ -6,8 +6,6 @@ import (
 	"errors"
 	"testing"
 	"time"
-
-	"github.com/ashrixlabs/magnetar/internal/repository"
 )
 
 type mockAgentRepo struct {
@@ -24,40 +22,40 @@ func (m *mockAgentRepo) UpdateLastSeen(_ context.Context, _ string, at time.Time
 }
 
 type mockConfigRepo struct {
-	current repository.AgentConfig
-	history map[int64]repository.AgentConfig
+	current AgentConfig
+	history map[int64]AgentConfig
 	err     error
 }
 
-func (m *mockConfigRepo) GetLatest(_ context.Context, agentID string) (repository.AgentConfig, error) {
+func (m *mockConfigRepo) GetLatest(_ context.Context, agentID string) (AgentConfig, error) {
 	if m.err != nil {
-		return repository.AgentConfig{}, m.err
+		return AgentConfig{}, m.err
 	}
 	result := m.current
 	result.AgentID = agentID
 	return result, nil
 }
 
-func (m *mockConfigRepo) GetRevision(_ context.Context, _ string, revision int64) (repository.AgentConfig, error) {
+func (m *mockConfigRepo) GetRevision(_ context.Context, _ string, revision int64) (AgentConfig, error) {
 	if m.err != nil {
-		return repository.AgentConfig{}, m.err
+		return AgentConfig{}, m.err
 	}
 	result, ok := m.history[revision]
 	if !ok {
-		return repository.AgentConfig{}, errors.New("not found")
+		return AgentConfig{}, errors.New("not found")
 	}
 	return result, nil
 }
 
-func (m *mockConfigRepo) CreateRevision(_ context.Context, agentID string, config json.RawMessage) (repository.AgentConfig, error) {
+func (m *mockConfigRepo) CreateRevision(_ context.Context, agentID string, config json.RawMessage) (AgentConfig, error) {
 	if m.err != nil {
-		return repository.AgentConfig{}, m.err
+		return AgentConfig{}, m.err
 	}
 
 	revision := m.current.Revision + 1
 	now := time.Now().UTC()
 
-	result := repository.AgentConfig{
+	result := AgentConfig{
 		AgentID:   agentID,
 		Revision:  revision,
 		Config:    append(json.RawMessage(nil), config...),
@@ -67,7 +65,7 @@ func (m *mockConfigRepo) CreateRevision(_ context.Context, agentID string, confi
 	m.current = result
 
 	if m.history == nil {
-		m.history = make(map[int64]repository.AgentConfig)
+		m.history = make(map[int64]AgentConfig)
 	}
 	m.history[revision] = result
 
@@ -88,7 +86,7 @@ func newTestService(t *testing.T) (*Service, *mockAgentRepo, *mockConfigRepo) {
 
 	agents := &mockAgentRepo{}
 	configs := &mockConfigRepo{
-		current: repository.AgentConfig{
+		current: AgentConfig{
 			Revision: 0,
 			Config:   json.RawMessage(`{}`),
 		},

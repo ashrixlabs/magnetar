@@ -86,17 +86,72 @@ func (UploadState) EnumDescriptor() ([]byte, []int) {
 	return file_ingestion_proto_rawDescGZIP(), []int{0}
 }
 
+type OpenOrResumeUploadResponse_Disposition int32
+
+const (
+	OpenOrResumeUploadResponse_DISPOSITION_UNSPECIFIED OpenOrResumeUploadResponse_Disposition = 0
+	OpenOrResumeUploadResponse_NEW_SESSION             OpenOrResumeUploadResponse_Disposition = 1
+	OpenOrResumeUploadResponse_RESUMED_SESSION         OpenOrResumeUploadResponse_Disposition = 2
+	OpenOrResumeUploadResponse_ALREADY_COMMITTED       OpenOrResumeUploadResponse_Disposition = 3
+	OpenOrResumeUploadResponse_COMMITTED_DEDUPLICATED  OpenOrResumeUploadResponse_Disposition = 4
+)
+
+// Enum value maps for OpenOrResumeUploadResponse_Disposition.
+var (
+	OpenOrResumeUploadResponse_Disposition_name = map[int32]string{
+		0: "DISPOSITION_UNSPECIFIED",
+		1: "NEW_SESSION",
+		2: "RESUMED_SESSION",
+		3: "ALREADY_COMMITTED",
+		4: "COMMITTED_DEDUPLICATED",
+	}
+	OpenOrResumeUploadResponse_Disposition_value = map[string]int32{
+		"DISPOSITION_UNSPECIFIED": 0,
+		"NEW_SESSION":             1,
+		"RESUMED_SESSION":         2,
+		"ALREADY_COMMITTED":       3,
+		"COMMITTED_DEDUPLICATED":  4,
+	}
+)
+
+func (x OpenOrResumeUploadResponse_Disposition) Enum() *OpenOrResumeUploadResponse_Disposition {
+	p := new(OpenOrResumeUploadResponse_Disposition)
+	*p = x
+	return p
+}
+
+func (x OpenOrResumeUploadResponse_Disposition) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (OpenOrResumeUploadResponse_Disposition) Descriptor() protoreflect.EnumDescriptor {
+	return file_ingestion_proto_enumTypes[1].Descriptor()
+}
+
+func (OpenOrResumeUploadResponse_Disposition) Type() protoreflect.EnumType {
+	return &file_ingestion_proto_enumTypes[1]
+}
+
+func (x OpenOrResumeUploadResponse_Disposition) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use OpenOrResumeUploadResponse_Disposition.Descriptor instead.
+func (OpenOrResumeUploadResponse_Disposition) EnumDescriptor() ([]byte, []int) {
+	return file_ingestion_proto_rawDescGZIP(), []int{1, 0}
+}
+
 type OpenOrResumeUploadRequest struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
 	SourceId              string                 `protobuf:"bytes,1,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
 	RelativePath          string                 `protobuf:"bytes,2,opt,name=relative_path,json=relativePath,proto3" json:"relative_path,omitempty"`
-	ObservationGeneration uint64                 `protobuf:"varint,3,opt,name=observation_generation,json=observationGeneration,proto3" json:"observation_generation,omitempty"`
-	FileSize              uint64                 `protobuf:"varint,4,opt,name=file_size,json=fileSize,proto3" json:"file_size,omitempty"`
-	// SHA-256 digest: exactly 32 bytes.
-	Sha256        []byte `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
-	ChunkSize     uint32 `protobuf:"varint,6,opt,name=chunk_size,json=chunkSize,proto3" json:"chunk_size,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ObservationGeneration int64                  `protobuf:"varint,3,opt,name=observation_generation,json=observationGeneration,proto3" json:"observation_generation,omitempty"`
+	ExpectedSize          int64                  `protobuf:"varint,4,opt,name=expected_size,json=expectedSize,proto3" json:"expected_size,omitempty"`
+	ExpectedSha256        []byte                 `protobuf:"bytes,5,opt,name=expected_sha256,json=expectedSha256,proto3" json:"expected_sha256,omitempty"`
+	SourceMtimeNs         int64                  `protobuf:"varint,6,opt,name=source_mtime_ns,json=sourceMtimeNs,proto3" json:"source_mtime_ns,omitempty"`
+	SourceCtimeNs         int64                  `protobuf:"varint,7,opt,name=source_ctime_ns,json=sourceCtimeNs,proto3" json:"source_ctime_ns,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *OpenOrResumeUploadRequest) Reset() {
@@ -143,42 +198,51 @@ func (x *OpenOrResumeUploadRequest) GetRelativePath() string {
 	return ""
 }
 
-func (x *OpenOrResumeUploadRequest) GetObservationGeneration() uint64 {
+func (x *OpenOrResumeUploadRequest) GetObservationGeneration() int64 {
 	if x != nil {
 		return x.ObservationGeneration
 	}
 	return 0
 }
 
-func (x *OpenOrResumeUploadRequest) GetFileSize() uint64 {
+func (x *OpenOrResumeUploadRequest) GetExpectedSize() int64 {
 	if x != nil {
-		return x.FileSize
+		return x.ExpectedSize
 	}
 	return 0
 }
 
-func (x *OpenOrResumeUploadRequest) GetSha256() []byte {
+func (x *OpenOrResumeUploadRequest) GetExpectedSha256() []byte {
 	if x != nil {
-		return x.Sha256
+		return x.ExpectedSha256
 	}
 	return nil
 }
 
-func (x *OpenOrResumeUploadRequest) GetChunkSize() uint32 {
+func (x *OpenOrResumeUploadRequest) GetSourceMtimeNs() int64 {
 	if x != nil {
-		return x.ChunkSize
+		return x.SourceMtimeNs
+	}
+	return 0
+}
+
+func (x *OpenOrResumeUploadRequest) GetSourceCtimeNs() int64 {
+	if x != nil {
+		return x.SourceCtimeNs
 	}
 	return 0
 }
 
 type OpenOrResumeUploadResponse struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	UploadSessionId string                 `protobuf:"bytes,1,opt,name=upload_session_id,json=uploadSessionId,proto3" json:"upload_session_id,omitempty"`
-	DurableOffset   uint64                 `protobuf:"varint,2,opt,name=durable_offset,json=durableOffset,proto3" json:"durable_offset,omitempty"`
-	ChunkSize       uint32                 `protobuf:"varint,3,opt,name=chunk_size,json=chunkSize,proto3" json:"chunk_size,omitempty"`
-	State           UploadState            `protobuf:"varint,4,opt,name=state,proto3,enum=proto.UploadState" json:"state,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state         protoimpl.MessageState                 `protogen:"open.v1"`
+	Disposition   OpenOrResumeUploadResponse_Disposition `protobuf:"varint,1,opt,name=disposition,proto3,enum=proto.OpenOrResumeUploadResponse_Disposition" json:"disposition,omitempty"`
+	SessionId     string                                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	DurableOffset int64                                  `protobuf:"varint,3,opt,name=durable_offset,json=durableOffset,proto3" json:"durable_offset,omitempty"`
+	State         string                                 `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp                 `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	VersionId     string                                 `protobuf:"bytes,6,opt,name=version_id,json=versionId,proto3" json:"version_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OpenOrResumeUploadResponse) Reset() {
@@ -211,32 +275,46 @@ func (*OpenOrResumeUploadResponse) Descriptor() ([]byte, []int) {
 	return file_ingestion_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *OpenOrResumeUploadResponse) GetUploadSessionId() string {
+func (x *OpenOrResumeUploadResponse) GetDisposition() OpenOrResumeUploadResponse_Disposition {
 	if x != nil {
-		return x.UploadSessionId
+		return x.Disposition
+	}
+	return OpenOrResumeUploadResponse_DISPOSITION_UNSPECIFIED
+}
+
+func (x *OpenOrResumeUploadResponse) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
 	}
 	return ""
 }
 
-func (x *OpenOrResumeUploadResponse) GetDurableOffset() uint64 {
+func (x *OpenOrResumeUploadResponse) GetDurableOffset() int64 {
 	if x != nil {
 		return x.DurableOffset
 	}
 	return 0
 }
 
-func (x *OpenOrResumeUploadResponse) GetChunkSize() uint32 {
-	if x != nil {
-		return x.ChunkSize
-	}
-	return 0
-}
-
-func (x *OpenOrResumeUploadResponse) GetState() UploadState {
+func (x *OpenOrResumeUploadResponse) GetState() string {
 	if x != nil {
 		return x.State
 	}
-	return UploadState_UPLOAD_STATE_UNSPECIFIED
+	return ""
+}
+
+func (x *OpenOrResumeUploadResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *OpenOrResumeUploadResponse) GetVersionId() string {
+	if x != nil {
+		return x.VersionId
+	}
+	return ""
 }
 
 type UploadChunkRequest struct {
@@ -459,21 +537,31 @@ var File_ingestion_proto protoreflect.FileDescriptor
 
 const file_ingestion_proto_rawDesc = "" +
 	"\n" +
-	"\x0fingestion.proto\x12\x05proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe8\x01\n" +
+	"\x0fingestion.proto\x12\x05proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb2\x02\n" +
 	"\x19OpenOrResumeUploadRequest\x12\x1b\n" +
 	"\tsource_id\x18\x01 \x01(\tR\bsourceId\x12#\n" +
 	"\rrelative_path\x18\x02 \x01(\tR\frelativePath\x125\n" +
-	"\x16observation_generation\x18\x03 \x01(\x04R\x15observationGeneration\x12\x1b\n" +
-	"\tfile_size\x18\x04 \x01(\x04R\bfileSize\x12\x16\n" +
-	"\x06sha256\x18\x05 \x01(\fR\x06sha256\x12\x1d\n" +
+	"\x16observation_generation\x18\x03 \x01(\x03R\x15observationGeneration\x12#\n" +
+	"\rexpected_size\x18\x04 \x01(\x03R\fexpectedSize\x12'\n" +
+	"\x0fexpected_sha256\x18\x05 \x01(\fR\x0eexpectedSha256\x12&\n" +
+	"\x0fsource_mtime_ns\x18\x06 \x01(\x03R\rsourceMtimeNs\x12&\n" +
+	"\x0fsource_ctime_ns\x18\a \x01(\x03R\rsourceCtimeNs\"\xa9\x03\n" +
+	"\x1aOpenOrResumeUploadResponse\x12O\n" +
+	"\vdisposition\x18\x01 \x01(\x0e2-.proto.OpenOrResumeUploadResponse.DispositionR\vdisposition\x12\x1d\n" +
 	"\n" +
-	"chunk_size\x18\x06 \x01(\rR\tchunkSize\"\xb8\x01\n" +
-	"\x1aOpenOrResumeUploadResponse\x12*\n" +
-	"\x11upload_session_id\x18\x01 \x01(\tR\x0fuploadSessionId\x12%\n" +
-	"\x0edurable_offset\x18\x02 \x01(\x04R\rdurableOffset\x12\x1d\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12%\n" +
+	"\x0edurable_offset\x18\x03 \x01(\x03R\rdurableOffset\x12\x14\n" +
+	"\x05state\x18\x04 \x01(\tR\x05state\x129\n" +
 	"\n" +
-	"chunk_size\x18\x03 \x01(\rR\tchunkSize\x12(\n" +
-	"\x05state\x18\x04 \x01(\x0e2\x12.proto.UploadStateR\x05state\"l\n" +
+	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1d\n" +
+	"\n" +
+	"version_id\x18\x06 \x01(\tR\tversionId\"\x83\x01\n" +
+	"\vDisposition\x12\x1b\n" +
+	"\x17DISPOSITION_UNSPECIFIED\x10\x00\x12\x0f\n" +
+	"\vNEW_SESSION\x10\x01\x12\x13\n" +
+	"\x0fRESUMED_SESSION\x10\x02\x12\x15\n" +
+	"\x11ALREADY_COMMITTED\x10\x03\x12\x1a\n" +
+	"\x16COMMITTED_DEDUPLICATED\x10\x04\"l\n" +
 	"\x12UploadChunkRequest\x12*\n" +
 	"\x11upload_session_id\x18\x01 \x01(\tR\x0fuploadSessionId\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x12\n" +
@@ -514,32 +602,34 @@ func file_ingestion_proto_rawDescGZIP() []byte {
 	return file_ingestion_proto_rawDescData
 }
 
-var file_ingestion_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_ingestion_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_ingestion_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_ingestion_proto_goTypes = []any{
-	(UploadState)(0),                   // 0: proto.UploadState
-	(*OpenOrResumeUploadRequest)(nil),  // 1: proto.OpenOrResumeUploadRequest
-	(*OpenOrResumeUploadResponse)(nil), // 2: proto.OpenOrResumeUploadResponse
-	(*UploadChunkRequest)(nil),         // 3: proto.UploadChunkRequest
-	(*UploadChunkResponse)(nil),        // 4: proto.UploadChunkResponse
-	(*FinalizeUploadRequest)(nil),      // 5: proto.FinalizeUploadRequest
-	(*FinalizeUploadResponse)(nil),     // 6: proto.FinalizeUploadResponse
-	(*timestamppb.Timestamp)(nil),      // 7: google.protobuf.Timestamp
+	(UploadState)(0), // 0: proto.UploadState
+	(OpenOrResumeUploadResponse_Disposition)(0), // 1: proto.OpenOrResumeUploadResponse.Disposition
+	(*OpenOrResumeUploadRequest)(nil),           // 2: proto.OpenOrResumeUploadRequest
+	(*OpenOrResumeUploadResponse)(nil),          // 3: proto.OpenOrResumeUploadResponse
+	(*UploadChunkRequest)(nil),                  // 4: proto.UploadChunkRequest
+	(*UploadChunkResponse)(nil),                 // 5: proto.UploadChunkResponse
+	(*FinalizeUploadRequest)(nil),               // 6: proto.FinalizeUploadRequest
+	(*FinalizeUploadResponse)(nil),              // 7: proto.FinalizeUploadResponse
+	(*timestamppb.Timestamp)(nil),               // 8: google.protobuf.Timestamp
 }
 var file_ingestion_proto_depIdxs = []int32{
-	0, // 0: proto.OpenOrResumeUploadResponse.state:type_name -> proto.UploadState
-	7, // 1: proto.FinalizeUploadResponse.committed_at:type_name -> google.protobuf.Timestamp
-	1, // 2: proto.IngestionService.OpenOrResumeUpload:input_type -> proto.OpenOrResumeUploadRequest
-	3, // 3: proto.IngestionService.UploadChunk:input_type -> proto.UploadChunkRequest
-	5, // 4: proto.IngestionService.FinalizeUpload:input_type -> proto.FinalizeUploadRequest
-	2, // 5: proto.IngestionService.OpenOrResumeUpload:output_type -> proto.OpenOrResumeUploadResponse
-	4, // 6: proto.IngestionService.UploadChunk:output_type -> proto.UploadChunkResponse
-	6, // 7: proto.IngestionService.FinalizeUpload:output_type -> proto.FinalizeUploadResponse
-	5, // [5:8] is the sub-list for method output_type
-	2, // [2:5] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	1, // 0: proto.OpenOrResumeUploadResponse.disposition:type_name -> proto.OpenOrResumeUploadResponse.Disposition
+	8, // 1: proto.OpenOrResumeUploadResponse.expires_at:type_name -> google.protobuf.Timestamp
+	8, // 2: proto.FinalizeUploadResponse.committed_at:type_name -> google.protobuf.Timestamp
+	2, // 3: proto.IngestionService.OpenOrResumeUpload:input_type -> proto.OpenOrResumeUploadRequest
+	4, // 4: proto.IngestionService.UploadChunk:input_type -> proto.UploadChunkRequest
+	6, // 5: proto.IngestionService.FinalizeUpload:input_type -> proto.FinalizeUploadRequest
+	3, // 6: proto.IngestionService.OpenOrResumeUpload:output_type -> proto.OpenOrResumeUploadResponse
+	5, // 7: proto.IngestionService.UploadChunk:output_type -> proto.UploadChunkResponse
+	7, // 8: proto.IngestionService.FinalizeUpload:output_type -> proto.FinalizeUploadResponse
+	6, // [6:9] is the sub-list for method output_type
+	3, // [3:6] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_ingestion_proto_init() }
@@ -552,7 +642,7 @@ func file_ingestion_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ingestion_proto_rawDesc), len(file_ingestion_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,

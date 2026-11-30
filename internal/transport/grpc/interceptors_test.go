@@ -248,13 +248,13 @@ func TestLoggingUnary_LogsErrorStatus(t *testing.T) {
 }
 
 type fakeAgentAuthenticator struct {
-	agent repository.Agent
+	agent agent.Agent
 	err   error
 	calls int
 	hash  string
 }
 
-func (f *fakeAgentAuthenticator) GetAgentByCredentialHash(_ context.Context, hash string) (repository.Agent, error) {
+func (f *fakeAgentAuthenticator) GetAgentByCredentialHash(_ context.Context, hash string) (agent.Agent, error) {
 	f.calls++
 	f.hash = hash
 	return f.agent, f.err
@@ -269,7 +269,7 @@ func TestAuthenticationUnary(t *testing.T) {
 	tests := []struct {
 		name          string
 		authorization []string
-		agent         repository.Agent
+		agent         agent.Agent
 		repositoryErr error
 		wantCode      codes.Code
 		wantHandler   bool
@@ -279,9 +279,9 @@ func TestAuthenticationUnary(t *testing.T) {
 		{
 			name:          "valid active agent",
 			authorization: []string{"Bearer " + issued.Plaintext},
-			agent: repository.Agent{
+			agent: agent.Agent{
 				ID:     "agent-123",
-				Status: repository.AgentStatusActive,
+				Status: agent.AgentStatusActive,
 				CredentialExpiresAt: time.Now().Add(30 * time.Second),
 			},
 			wantCode:      codes.OK,
@@ -325,9 +325,9 @@ func TestAuthenticationUnary(t *testing.T) {
 		{
 			name:          "disabled agent",
 			authorization: []string{"Bearer " + issued.Plaintext},
-			agent: repository.Agent{
+			agent: agent.Agent{
 				ID:     "agent-123",
-				Status: repository.AgentStatusDisabled,
+				Status: agent.AgentStatusDisabled,
 			},
 			wantCode:      codes.Unauthenticated,
 			wantRepoCalls: 1,
@@ -443,9 +443,9 @@ func TestAuthenticationRejectsExpiredCredential(t *testing.T) {
 
     now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 
-    agent := repository.Agent{
+    agent := agent.Agent{
         ID:                  uuid.New().String(),
-        Status:              repository.AgentStatusActive,
+        Status:              agent.AgentStatusActive,
         CredentialExpiresAt: now,
     }
 

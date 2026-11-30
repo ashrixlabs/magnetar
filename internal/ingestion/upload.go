@@ -1,0 +1,125 @@
+package ingestion
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+type UploadState string
+
+const (
+	UploadStateUploading  UploadState = "UPLOADING"
+	UploadStateStaged     UploadState = "STAGED"
+	UploadStateCommitted  UploadState = "COMMITTED"
+	UploadStateExpired    UploadState = "EXPIRED"
+	UploadStateSuperseded UploadState = "SUPERSEDED"
+	UploadStateRejected   UploadState = "REJECTED"
+)
+
+var (
+	ErrInvalidUploadRequest      = errors.New("invalid upload request")
+	ErrSourceNotFound            = errors.New("source not found")
+	ErrSourceDisabled            = errors.New("source disabled")
+	ErrSourceFileTooLarge        = errors.New("source file too large")
+	ErrStaleUploadObservation    = errors.New("stale upload observation")
+	ErrUploadObservationConflict = errors.New("upload observation conflicts with existing generation")
+	ErrUploadSessionExpired      = errors.New("upload session expired")
+	ErrContentObjectSizeConflict = errors.New("content hash exists with different size")
+)
+
+type InitUploadRequest struct {
+	AgentID               string
+	SourceID              string
+	RelativePath          string
+	ObservationGeneration int64
+	ExpectedSize          int64
+	ExpectedSHA256        []byte
+	SourceMtimeNS         int64
+	SourceCtimeNS         int64
+}
+
+
+type UploadSession struct {
+	ID                    string
+	AgentID               string
+	SourceID              string
+	RelativePath          string
+	ObservationGeneration int64
+	ExpectedSize          int64
+	ExpectedSHA256        []byte
+	SourceMTimeNs         int64
+	SourceCTimeNs         int64
+	DurableOffset         int64
+	State                 UploadState
+	StagingKey            string
+	RetryCount            int
+	NextRetryAt           time.Time
+	LastAttemptAt         time.Time
+	LastErrorCode         *string
+	LastErrorMessage      *string
+	ExpiresAt             time.Time
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+}
+type InitUploadDisposition int
+
+const (
+	InitUploadNewSession InitUploadDisposition = iota + 1
+	InitUploadResumedSession
+	InitUploadAlreadyCommitted
+	InitUploadCommittedDeduplicated
+)
+
+type InitUploadResult struct {
+	Disposition InitUploadDisposition
+	Session     *UploadSession
+	VersionID   *string
+}
+
+type UploadRepository interface {
+	InitUpload(ctx context.Context, req InitUploadRequest, now time.Time, sessionTTL time.Duration) (InitUploadResult, error)
+}
+
+
+
+type IngestedVersion struct {
+	ID                    string
+	SessionID             string
+	SourceID              string
+	AgentID               string
+	RelativePath          string
+	ObservationGeneration int64
+	ContentSHA256         []byte
+	SizeBytes             int64
+	CommittedAt           time.Time
+}
+
+
+
+
+
+
+type AdvanceUploadOffsetParams struct {
+	SessionID      string
+	ExpectedOffset int64
+	NewOffset      int64
+}
+
+type CommitVersionParams struct {
+	ID                    string
+	SourceID              string
+	RelativePath          string
+	ObservationGeneration int64
+	ContentSHA256         []byte
+	SizeBytes             int64
+	ObjectKey             string
+}
+
+
+type IngestedVersionRepository interface {
+	Commit(ctx context.Context, params CommitVersionParams) error
+	GetLatest(ctx context.Context, sourceID, relativePath string) (IngestedVersion, error)
+	ListByPath(ctx context.Context, sourceID, relativePath string, limit int) ([]IngestedVersion, error)
+}
+

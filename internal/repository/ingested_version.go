@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -14,7 +15,7 @@ type IngestedVersionRepo struct {
 	db *pgxpool.Pool
 }
 
-func (r *IngestedVersionRepo) Commit(ctx context.Context, params CommitVersionParams) error {
+func (r *IngestedVersionRepo) Commit(ctx context.Context, params ingestion.CommitVersionParams) error {
 	if len(params.ContentSHA256) != 32 {
 		return errors.New("content SHA-256 must be exactly 32 bytes")
 	}
@@ -139,8 +140,8 @@ func (r *IngestedVersionRepo) Commit(ctx context.Context, params CommitVersionPa
 	return nil
 }
 
-func (r *IngestedVersionRepo) GetLatest(ctx context.Context, sourceID string, relativePath string) (IngestedVersion, error) {
-	var version IngestedVersion
+func (r *IngestedVersionRepo) GetLatest(ctx context.Context, sourceID string, relativePath string) (ingestion.IngestedVersion, error) {
+	var version ingestion.IngestedVersion
 
 	err := r.db.QueryRow(ctx, `
 		SELECT
@@ -162,10 +163,10 @@ func (r *IngestedVersionRepo) GetLatest(ctx context.Context, sourceID string, re
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
-		return IngestedVersion{}, ErrNotFound
+		return ingestion.IngestedVersion{}, ErrNotFound
 	}
 	if err != nil {
-		return IngestedVersion{}, fmt.Errorf(
+		return ingestion.IngestedVersion{}, fmt.Errorf(
 			"get latest ingested version: %w", err,
 		)
 	}
@@ -173,7 +174,7 @@ func (r *IngestedVersionRepo) GetLatest(ctx context.Context, sourceID string, re
 	return version, nil
 }
 
-func (r *IngestedVersionRepo) ListByPath(ctx context.Context, sourceID string, relativePath string, limit int) ([]IngestedVersion, error) {
+func (r *IngestedVersionRepo) ListByPath(ctx context.Context, sourceID string, relativePath string, limit int) ([]ingestion.IngestedVersion, error) {
 	if limit <= 0 {
 		return nil, errors.New("version list limit must be positive")
 	}
@@ -193,10 +194,10 @@ func (r *IngestedVersionRepo) ListByPath(ctx context.Context, sourceID string, r
 	}
 	defer rows.Close()
 
-	versions := make([]IngestedVersion, 0)
+	versions := make([]ingestion.IngestedVersion, 0)
 
 	for rows.Next() {
-		var version IngestedVersion
+		var version ingestion.IngestedVersion
 
 		if err := rows.Scan(
 			&version.ID,
@@ -220,4 +221,14 @@ func (r *IngestedVersionRepo) ListByPath(ctx context.Context, sourceID string, r
 	return versions, nil
 }
 
-var _ IngestedVersionRepository = (*IngestedVersionRepo)(nil)
+func equalBytes(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

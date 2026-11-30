@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/config"
 	"github.com/ashrixlabs/magnetar/internal/database"
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/ashrixlabs/magnetar/internal/storage"
@@ -77,10 +79,11 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 	// Initialize the Services
 	agentService := agent.NewAgentService(repositories.Agents, cfg.Agent)
 	managementService := management.NewService(repositories.Agents, repositories.AgentConfigs)
+	ingestionService := ingestion.NewUploadService(repositories.UploadSessions, time.Hour)
 	
 
 	managementHandler := grpcTransport.NewManagementHandler(managementService)
-	ingestionHandler := grpcTransport.NewIngestionHandler()
+	ingestionHandler := grpcTransport.NewIngestionHandler(ingestionService)
 
 
 
@@ -102,18 +105,3 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 
 	return srv, nil
 }
-
-// func (s *Server) initializeTransports() error {
-// 	if s.repositories == nil {
-// 		return errors.New("repositories not initialized")
-// 	}
-
-// 	s.grpcServer = grpcTransport.New(
-// 		s.logger,
-// 		s.repositories.Agents,
-// 	)
-
-// 	// Http Management Server
-
-// 	return nil
-// }
