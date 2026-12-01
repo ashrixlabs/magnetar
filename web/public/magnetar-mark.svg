@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Magnetar</title>
+  <desc id="desc">A geometric M surrounding a central singularity, crossed by a sweeping orbital ring.</desc>
+  <g fill="none" stroke="#111827" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Geometric M: deliberately simple for small-size recognition. -->
+    <path d="M112 344V150l144 124 144-124v194" stroke-width="34"/>
+    <!-- Accretion orbit: one clean, continuous sweep around the core. -->
+    <path d="M58 326C108 422 306 424 432 306c34-32 37-72 10-91" stroke-width="17"/>
+    <!-- Central core / event horizon. -->
+    <circle cx="256" cy="306" r="47" fill="#111827" stroke="none"/>
+    <path d="M208 306a48 48 0 0 1 96 0" stroke-width="13"/>
+  </g>
+</svg>
