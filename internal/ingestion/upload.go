@@ -25,6 +25,10 @@ var (
 	ErrStaleUploadObservation    = errors.New("stale upload observation")
 	ErrUploadObservationConflict = errors.New("upload observation conflicts with existing generation")
 	ErrUploadSessionExpired      = errors.New("upload session expired")
+	ErrUploadSessionNotFound     = errors.New("upload session not found")
+	ErrUploadSessionNotActive    = errors.New("upload session is not active")
+	ErrUploadOffsetConflict      = errors.New("upload durable offset conflict")
+	ErrInvalidUploadOffset       = errors.New("invalid upload offset")
 	ErrContentObjectSizeConflict = errors.New("content hash exists with different size")
 )
 
@@ -38,7 +42,6 @@ type InitUploadRequest struct {
 	SourceMtimeNS         int64
 	SourceCtimeNS         int64
 }
-
 
 type UploadSession struct {
 	ID                    string
@@ -77,9 +80,26 @@ type InitUploadResult struct {
 	VersionID   *string
 }
 
+type GetUploadSessionParams struct {
+	AgentID   string
+	SessionID string
+}
+
+type AdvanceUploadOffsetParams struct {
+	AgentID        string
+	SessionID      string
+	ExpectedOffset int64
+	NewOffset      int64
+}
+
 type UploadRepository interface {
 	InitUpload(ctx context.Context, req InitUploadRequest, now time.Time, sessionTTL time.Duration) (InitUploadResult, error)
+	GetForUpload(ctx context.Context, params GetUploadSessionParams) (UploadSession, error)
+	AdvanceOffset(ctx context.Context, params AdvanceUploadOffsetParams, now time.Time) error
 }
+
+
+
 
 
 
@@ -95,17 +115,6 @@ type IngestedVersion struct {
 	CommittedAt           time.Time
 }
 
-
-
-
-
-
-type AdvanceUploadOffsetParams struct {
-	SessionID      string
-	ExpectedOffset int64
-	NewOffset      int64
-}
-
 type CommitVersionParams struct {
 	ID                    string
 	SourceID              string
@@ -116,10 +125,8 @@ type CommitVersionParams struct {
 	ObjectKey             string
 }
 
-
 type IngestedVersionRepository interface {
 	Commit(ctx context.Context, params CommitVersionParams) error
 	GetLatest(ctx context.Context, sourceID, relativePath string) (IngestedVersion, error)
 	ListByPath(ctx context.Context, sourceID, relativePath string, limit int) ([]IngestedVersion, error)
 }
-

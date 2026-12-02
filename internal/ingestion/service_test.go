@@ -33,6 +33,13 @@ func (s *uploadRepoStub) InitUpload(
 	return s.result, s.err
 }
 
+func (s *uploadRepoStub) GetForUpload(ctx context.Context, params GetUploadSessionParams) (UploadSession, error) {
+	return UploadSession{}, nil
+}
+func (s *uploadRepoStub) AdvanceOffset(ctx context.Context, params AdvanceUploadOffsetParams, now time.Time) error {
+	return nil
+}
+
 func TestUploadService_OpenOrResumeUpload(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	ttl := 30 * time.Minute

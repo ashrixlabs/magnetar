@@ -14,7 +14,7 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
-	"github.com/ashrixlabs/magnetar/internal/storage"
+	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -36,7 +36,7 @@ type Server struct {
 
 	db           *pgxpool.Pool
 	repositories *repository.Repositories
-	storage      *storage.Store
+	storage      *s3.Store
 
 	// management *management.Service
 	// ingestion  *ingestion.Service
@@ -70,7 +70,7 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 	}
 
 	// Initialize Storage
-	storage, err := storage.InitializeStorage(ctx, storage.Config(cfg.Storage), logger)
+	storage, err := s3.InitializeStorage(ctx, s3.Config(cfg.Storage), logger)
 	if err != nil {
 		db.Close()
 		return &Server{}, fmt.Errorf("initialize storage: %w", err)

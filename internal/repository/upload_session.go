@@ -250,7 +250,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 				if err := tx.Commit(ctx); err != nil {
 					return result, fmt.Errorf("commit expired session: %w", err)
 				}
-				
+
 				return result, ingestion.ErrUploadSessionExpired
 			}
 
@@ -514,6 +514,134 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 
 	return result, nil
 
+}
+
+func (r *UploadSessionRepo) GetForUpload(ctx context.Context, params ingestion.GetUploadSessionParams) (ingestion.UploadSession, error) {
+	if params.AgentID == "" || params.SessionID == "" {
+		return ingestion.UploadSession{}, ingestion.ErrUploadSessionNotFound
+	}
+
+	session, err := scanUploadSession(r.db.QueryRow(ctx, `
+		SELECT
+			id,
+			agent_id,
+			source_id,
+			relative_path,
+			observation_generation,
+			expected_size,
+			expected_sha256,
+			source_mtime_ns,
+			source_ctime_ns,
+			durable_offset,
+			staging_key,
+			state,
+			expires_at,
+			created_at,
+			updated_at
+		FROM upload_sessions
+		WHERE id = $1
+		  AND agent_id = $2
+	`, params.SessionID, params.AgentID))
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Do not reveal whether the session exists but belongs to
+		// another agent.
+		return ingestion.UploadSession{}, ingestion.ErrUploadSessionNotFound
+	}
+	if err != nil {
+		return ingestion.UploadSession{}, fmt.Errorf(
+			"get upload session: %w", err,
+		)
+	}
+
+	return session, nil
+}
+
+func (r *UploadSessionRepo) AdvanceOffset(ctx context.Context, params ingestion.AdvanceUploadOffsetParams, now time.Time) error {
+	if params.AgentID == "" || params.SessionID == "" {
+		return ingestion.ErrUploadSessionNotFound
+	}
+
+	if params.ExpectedOffset < 0 || params.NewOffset <= params.ExpectedOffset {
+		return ingestion.ErrInvalidUploadOffset
+	}
+
+	// This is the actual CAS operation.
+	//
+	// The offset advances only when:
+	// - the session belongs to the authenticated agent;
+	// - the session is still UPLOADING;
+	// - its lease has not expired;
+	// - the stored offset equals the caller's expected offset;
+	// - the new offset does not exceed the expected file size.
+	tag, err := r.db.Exec(ctx, `
+		UPDATE upload_sessions
+		SET durable_offset = $1,
+		    updated_at = $2
+		WHERE id = $3
+		  AND agent_id = $4
+		  AND state = 'UPLOADING'
+		  AND expires_at > $2
+		  AND durable_offset = $5
+		  AND $1 <= expected_size
+	`,
+		params.NewOffset,
+		now,
+		params.SessionID,
+		params.AgentID,
+		params.ExpectedOffset,
+	)
+	if err != nil {
+		return fmt.Errorf("advance upload durable offset: %w", err)
+	}
+
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+
+	// The CAS failed. Inspect the current session to return a useful,
+	// stable application error instead of treating every conflict
+	// as a generic database failure.
+	session, err := r.GetForUpload(ctx, ingestion.GetUploadSessionParams{
+		AgentID:   params.AgentID,
+		SessionID: params.SessionID,
+	})
+	if err != nil {
+		return err
+	}
+
+	if session.State != ingestion.UploadStateUploading {
+		return ingestion.ErrUploadSessionNotActive
+	}
+
+	if !session.ExpiresAt.After(now) {
+		_, expireErr := r.db.Exec(ctx, `
+			UPDATE upload_sessions
+			SET state = 'EXPIRED',
+			    updated_at = $1
+			WHERE id = $2
+			  AND agent_id = $3
+			  AND state = 'UPLOADING'
+			  AND expires_at <= $1
+		`, now, params.SessionID, params.AgentID)
+		if expireErr != nil {
+			return fmt.Errorf("expire upload session: %w", expireErr)
+		}
+
+		return ingestion.ErrUploadSessionExpired
+	}
+
+	if params.NewOffset > session.ExpectedSize {
+		return ingestion.ErrInvalidUploadOffset
+	}
+
+	if session.DurableOffset != params.ExpectedOffset {
+		return ingestion.ErrUploadOffsetConflict
+	}
+
+	// A concurrent state/lease change may have happened between the
+	// failed CAS and this inspection.
+	return ingestion.ErrUploadSessionNotActive
 }
 
 func retireActiveUpload(
