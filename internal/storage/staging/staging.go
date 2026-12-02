@@ -9,6 +9,8 @@ var (
 	ErrInvalidSessionID = errors.New("invalid upload session ID")
 	ErrClosed           = errors.New("staging storage is closed")
 	ErrNotRegularFile   = errors.New("staging entry is not a regular file")
+ErrStagingFileMissing = errors.New("staging file missing")
+
 )
 
 type File interface {

@@ -34,6 +34,7 @@ type HTTPConfig struct {
 }
 
 type DatabaseConfig struct {
+	Driver           string   `yaml:"driver"`
 	DSN              string   `yaml:"dsn"`
 	MaxOpenConns     int      `yaml:"max_open_conns"`
 	MaxIdleConns     int      `yaml:"max_idle_conns"`
@@ -105,6 +106,7 @@ func DefaultConfig() Config {
 			Address: "127.0.0.1:8080",
 		},
 		Database: DatabaseConfig{
+			Driver:           "postgres",
 			DSN:              "",
 			MaxOpenConns:     20,
 			MaxIdleConns:     5,
@@ -191,6 +193,12 @@ func (c Config) Validate() error {
 		if err := validateAddress("http.address", c.HTTP.Address); err != nil {
 			return err
 		}
+	}
+
+	switch strings.ToLower(strings.TrimSpace(c.Database.Driver)) {
+	case "", "postgres", "sqlite":
+	default:
+		return fmt.Errorf("database.driver %q is unsupported (supported: postgres, sqlite)", c.Database.Driver)
 	}
 
 	if strings.TrimSpace(c.Database.DSN) == "" {

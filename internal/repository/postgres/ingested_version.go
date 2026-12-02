@@ -1,4 +1,4 @@
-package repository
+package postgres
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -57,7 +58,7 @@ func (r *IngestedVersionRepo) Commit(ctx context.Context, params ingestion.Commi
 			existingSize == params.SizeBytes {
 			return tx.Commit(ctx)
 		}
-		return ErrConflict
+		return repository.ErrConflict
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("check existing version: %w", err)
@@ -78,7 +79,7 @@ func (r *IngestedVersionRepo) Commit(ctx context.Context, params ingestion.Commi
 
 	if latestGeneration.Valid &&
 		params.ObservationGeneration <= latestGeneration.Int64 {
-		return ErrConflict
+		return repository.ErrConflict
 	}
 
 	//Add the content of the new generation
@@ -112,7 +113,7 @@ func (r *IngestedVersionRepo) Commit(ctx context.Context, params ingestion.Commi
 	}
 
 	if storedSize != params.SizeBytes || storedKey != params.ObjectKey {
-		return ErrConflict
+		return repository.ErrConflict
 	}
 
 	_, err = tx.Exec(ctx, `
@@ -163,7 +164,7 @@ func (r *IngestedVersionRepo) GetLatest(ctx context.Context, sourceID string, re
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
-		return ingestion.IngestedVersion{}, ErrNotFound
+		return ingestion.IngestedVersion{}, repository.ErrNotFound
 	}
 	if err != nil {
 		return ingestion.IngestedVersion{}, fmt.Errorf(
@@ -232,3 +233,5 @@ func equalBytes(a, b []byte) bool {
 	}
 	return true
 }
+
+var _ repository.IngestedVersionRepository = (*IngestedVersionRepo)(nil)

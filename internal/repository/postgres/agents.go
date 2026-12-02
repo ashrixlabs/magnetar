@@ -1,4 +1,4 @@
-package repository
+package postgres
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"time"
 
 	agentSvc "github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -78,7 +79,7 @@ func (r *AgentRepo) get(ctx context.Context, query string, args ...any) (agentSv
 		&agent.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return agentSvc.Agent{}, ErrNotFound
+		return agentSvc.Agent{}, repository.ErrNotFound
 	}
 	if err != nil {
 		return agentSvc.Agent{}, fmt.Errorf("get agent: %w", err)
@@ -137,3 +138,5 @@ func (r *AgentRepo) RotateCredential(ctx context.Context, params agentSvc.Rotate
 
 	return affectedOne(result, "rotate agent credential")
 }
+
+var _ repository.AgentRepository = (*AgentRepo)(nil)

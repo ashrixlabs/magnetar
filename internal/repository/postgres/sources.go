@@ -1,51 +1,20 @@
-package repository
+package postgres
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-type CreateSourceParams struct {
-	ID              string
-	AgentID         string
-	Name            string
-	RootPathLabel   string
-	ScanIntervalSec int32
-	MaxFileBytes    int64
-}
-
-type Source struct {
-	ID              string
-	AgentID         string
-	Name            string
-	RootPathLabel   string
-	Enabled         bool
-	ScanIntervalSec int32
-	MaxFileBytes    int64
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-}
-
-type SourceRepository interface {
-	Create(ctx context.Context, params CreateSourceParams) error
-	GetByID(ctx context.Context, id string) (Source, error)
-	ListByAgent(ctx context.Context, agentID string) ([]Source, error)
-	SetEnabled(ctx context.Context, id string, enabled bool) error
-}
-
-
 
 type SourceRepo struct {
 	db *pgxpool.Pool
 }
 
-func (r *SourceRepo) Create(ctx context.Context, params CreateSourceParams,
-) error {
+func (r *SourceRepo) Create(ctx context.Context, params repository.CreateSourceParams) error {
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO sources (id, agent_id, name, root_path_label, scan_interval_sec, max_file_bytes)
 		VALUES ($1, $2, $3, $4, $5, $6)
@@ -64,8 +33,8 @@ func (r *SourceRepo) Create(ctx context.Context, params CreateSourceParams,
 	return nil
 }
 
-func (r *SourceRepo) GetByID(ctx context.Context, id string) (Source, error) {
-	var source Source
+func (r *SourceRepo) GetByID(ctx context.Context, id string) (repository.Source, error) {
+	var source repository.Source
 
 	err := r.db.QueryRow(ctx, `
 		SELECT id, agent_id, name, root_path_label,
@@ -84,19 +53,19 @@ func (r *SourceRepo) GetByID(ctx context.Context, id string) (Source, error) {
 		&source.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Source{}, ErrNotFound
+		return repository.Source{}, repository.ErrNotFound
 	}
 	if err != nil {
-		return Source{}, fmt.Errorf("get source: %w", err)
+		return repository.Source{}, fmt.Errorf("get source: %w", err)
 	}
 
 	return source, nil
 }
 
-func (r *SourceRepo) ListByAgent(ctx context.Context, agentID string) ([]Source, error) {
+func (r *SourceRepo) ListByAgent(ctx context.Context, agentID string) ([]repository.Source, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT id, agent_id, name, root_path_label,
-		       enabled,scan_interval_sec, max_file_bytes, created_at, updated_at
+		       enabled, scan_interval_sec, max_file_bytes, created_at, updated_at
 		FROM sources
 		WHERE agent_id = $1
 		ORDER BY created_at, id
@@ -106,10 +75,10 @@ func (r *SourceRepo) ListByAgent(ctx context.Context, agentID string) ([]Source,
 	}
 	defer rows.Close()
 
-	sources := make([]Source, 0)
+	sources := make([]repository.Source, 0)
 
 	for rows.Next() {
-		var source Source
+		var source repository.Source
 
 		if err := rows.Scan(
 			&source.ID,
@@ -135,7 +104,7 @@ func (r *SourceRepo) ListByAgent(ctx context.Context, agentID string) ([]Source,
 	return sources, nil
 }
 
-func (r *SourceRepo) SetEnabled(ctx context.Context, id string, enabled bool) error {
+func (r *SourceRepo) ToggleEnabled(ctx context.Context, id string, enabled bool) error {
 	result, err := r.db.Exec(ctx, `
 		UPDATE sources
 		SET enabled = $2, updated_at = NOW()
@@ -148,4 +117,4 @@ func (r *SourceRepo) SetEnabled(ctx context.Context, id string, enabled bool) er
 	return affectedOne(result, "set source enabled")
 }
 
-var _ SourceRepository = (*SourceRepo)(nil)
+var _ repository.SourceRepository = (*SourceRepo)(nil)

@@ -71,6 +71,20 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: "database.dsn",
 		},
 		{
+			name: "sqlite driver allowed",
+			modify: func(c *Config) {
+				c.Database.Driver = "sqlite"
+				c.Database.DSN = ":memory:"
+			},
+		},
+		{
+			name: "unsupported database driver",
+			modify: func(c *Config) {
+				c.Database.Driver = "mysql"
+			},
+			wantErr: "database.driver",
+		},
+		{
 			name: "missing storage bucket",
 			modify: func(c *Config) {
 				c.Storage.Bucket = ""

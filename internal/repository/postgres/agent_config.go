@@ -1,4 +1,4 @@
-package repository
+package postgres
 
 import (
 	"context"
@@ -8,18 +8,21 @@ import (
 	"math"
 
 	"github.com/ashrixlabs/magnetar/internal/management"
+	"github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var (
-	ErrInvalidConfig          = errors.New("invalid agent config")
-	ErrRevisionNotPublished   = errors.New("configuration revision has not been published")
-	ErrConfigRevisionOverflow = errors.New("configuration revision overflow")
-)
-
 type AgentConfigRepo struct {
 	db *pgxpool.Pool
+}
+
+func wrapNotFound(operation string, err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%s: %w", operation, errors.Join(repository.ErrNotFound, err))
+	}
+	return fmt.Errorf("%s: %w", operation, err)
 }
 
 func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (management.AgentConfig, error) {
@@ -49,7 +52,7 @@ func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (manag
 		&updatedAt,
 	)
 	if err != nil {
-		return management.AgentConfig{}, fmt.Errorf("get applied agent config: %w", err)
+		return management.AgentConfig{}, wrapNotFound("get applied agent config", err)
 	}
 
 	if result.Revision == 0 {
@@ -68,8 +71,8 @@ func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (manag
 	if createdAt.Valid {
 		result.CreatedAt = createdAt.Time
 	}
-	if createdAt.Valid {
-		result.CreatedAt = createdAt.Time
+	if updatedAt.Valid {
+		result.UpdatedAt = updatedAt.Time
 	}
 
 	return result, nil
@@ -106,15 +109,15 @@ func (r *AgentConfigRepo) GetLatest(ctx context.Context, agentID string) (manage
 		&updatedAt,
 	)
 	if err != nil {
-		return management.AgentConfig{}, fmt.Errorf("get latest agent config: %w", err)
+		return management.AgentConfig{}, wrapNotFound("get latest agent config", err)
 	}
 
 	if createdAt.Valid {
 		result.CreatedAt = createdAt.Time
 	}
 
-	if createdAt.Valid {
-		result.CreatedAt = createdAt.Time
+	if updatedAt.Valid {
+		result.UpdatedAt = updatedAt.Time
 	}
 
 	return result, nil
@@ -145,7 +148,7 @@ func (r *AgentConfigRepo) GetRevision(ctx context.Context, agentID string, revis
 		&updatedAt,
 	)
 	if err != nil {
-		return management.AgentConfig{}, fmt.Errorf("get agent config revision: %w", err)
+		return management.AgentConfig{}, wrapNotFound("get agent config revision", err)
 	}
 
 	if createdAt.Valid {
@@ -159,7 +162,7 @@ func (r *AgentConfigRepo) GetRevision(ctx context.Context, agentID string, revis
 }
 
 func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (management.AgentConfig, error) {
-	if err := validateAgentConfig(config); err != nil {
+	if err := repository.ValidateAgentConfig(config); err != nil {
 		return management.AgentConfig{}, err
 	}
 
@@ -181,7 +184,7 @@ func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, co
 		FOR UPDATE
 	`, agentID).Scan(&appliedRevision)
 	if err != nil {
-		return management.AgentConfig{}, fmt.Errorf("lock agent for config publication: %w", err)
+		return management.AgentConfig{}, wrapNotFound("lock agent for config publication", err)
 	}
 
 	var latestRevision int64
@@ -195,7 +198,7 @@ func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, co
 	}
 
 	if latestRevision == math.MaxInt64 {
-		return management.AgentConfig{}, ErrConfigRevisionOverflow
+		return management.AgentConfig{}, repository.ErrConfigRevisionOverflow
 	}
 
 	nextRevision := latestRevision + 1
@@ -256,7 +259,7 @@ func (r *AgentConfigRepo) UpdateAppliedRevision(ctx context.Context, agentID str
 		FOR UPDATE
 	`, agentID).Scan(&currentRevision)
 	if err != nil {
-		return fmt.Errorf("lock agent for applied revision: %w", err)
+		return wrapNotFound("lock agent for applied revision", err)
 	}
 
 	// A delayed heartbeat must never move the applied revision backwards.
@@ -281,7 +284,7 @@ func (r *AgentConfigRepo) UpdateAppliedRevision(ctx context.Context, agentID str
 		if !exists {
 			return fmt.Errorf(
 				"%w: agent %s revision %d",
-				ErrRevisionNotPublished,
+				repository.ErrRevisionNotPublished,
 				agentID,
 				revision,
 			)
@@ -305,24 +308,4 @@ func (r *AgentConfigRepo) UpdateAppliedRevision(ctx context.Context, agentID str
 	return nil
 }
 
-func validateAgentConfig(config json.RawMessage) error {
-
-	if len(config) == 0 {
-		return fmt.Errorf("%w: config is empty", ErrInvalidConfig)
-	}
-
-	if !json.Valid(config) {
-		return errors.New("invalid agent configuration JSON")
-	}
-
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(config, &object); err != nil || object == nil {
-		return errors.New("agent configuration must be a JSON object")
-	}
-
-	if object == nil {
-		return fmt.Errorf("%w: root must be a JSON object", ErrInvalidConfig)
-	}
-
-	return nil
-}
+var _ repository.AgentConfigRepository = (*AgentConfigRepo)(nil)

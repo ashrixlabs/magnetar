@@ -30,6 +30,12 @@ var (
 	ErrUploadOffsetConflict      = errors.New("upload durable offset conflict")
 	ErrInvalidUploadOffset       = errors.New("invalid upload offset")
 	ErrContentObjectSizeConflict = errors.New("content hash exists with different size")
+
+	ErrInvalidChunk             = errors.New("invalid upload chunk")
+ErrChunkTooLarge            = errors.New("upload chunk exceeds maximum size")
+ErrChunkGap                 = errors.New("upload chunk has an offset gap")
+ErrChunkConflict            = errors.New("upload chunk conflicts with previously received bytes")
+ErrStagingRecoveryRequired  = errors.New("staging file requires recovery")
 )
 
 type InitUploadRequest struct {

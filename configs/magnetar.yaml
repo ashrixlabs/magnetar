@@ -6,7 +6,9 @@ http:
   address: "127.0.0.1:8080"
 
 database:
-  dsn: "postgres://postgres:12345678@localhost:5432/magnetar_dev?sslmode=disable"
+  driver: "sqlite"
+  # dsn: "postgres://postgres:12345678@localhost:5432/magnetar_dev?sslmode=disable"
+  dsn: "db.sqlite"
   max_open_conns: 20
   max_idle_conns: 5
   conn_max_lifetime: "30m"
@@ -19,8 +21,8 @@ storage:
   endpoint: "http://localhost:9000"
   bucket: "magnetar-content"
   region: "us-east-1"
-  access_key_id: "rustfsadmin"
-  secret_access_key: "rustfsadmin"
+  access_key_id: "admin"
+  secret_access_key: "password123"
   use_path_style: true
   multipart_part_size: 16777216
   multipart_concurrency: 1

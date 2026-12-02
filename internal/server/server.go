@@ -10,13 +10,12 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/config"
-	"github.com/ashrixlabs/magnetar/internal/database"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Server struct {
@@ -34,7 +33,7 @@ type Server struct {
 	shutdownDone chan struct{}
 	shutdownErr  error
 
-	db           *pgxpool.Pool
+	closeDB      func() error
 	repositories *repository.Repositories
 	storage      *s3.Store
 
@@ -55,24 +54,16 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 		return nil, err
 	}
 
-	// Initialize DB and migrations
-	db, err := database.InitializeDBAndMigration(ctx, cfg.Database, logger)
-
+	// Initialize DB, migrations, and repositories for configured backend.
+	repositories, closeDB, err := factory.Open(ctx, cfg.Database, logger)
 	if err != nil {
-		return &Server{}, fmt.Errorf("initialize DB/Migration: %w", err)
-	}
-
-	// Repositories
-	repositories, err := repository.NewRepositories(db)
-	if err != nil {
-		db.Close()
 		return &Server{}, fmt.Errorf("initialize repositories: %w", err)
 	}
 
 	// Initialize Storage
 	storage, err := s3.InitializeStorage(ctx, s3.Config(cfg.Storage), logger)
 	if err != nil {
-		db.Close()
+		_ = closeDB()
 		return &Server{}, fmt.Errorf("initialize storage: %w", err)
 	}
 
@@ -80,12 +71,9 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 	agentService := agent.NewAgentService(repositories.Agents, cfg.Agent)
 	managementService := management.NewService(repositories.Agents, repositories.AgentConfigs)
 	ingestionService := ingestion.NewUploadService(repositories.UploadSessions, time.Hour)
-	
 
 	managementHandler := grpcTransport.NewManagementHandler(managementService)
 	ingestionHandler := grpcTransport.NewIngestionHandler(ingestionService)
-
-
 
 	// Transports
 	grpcServer := grpcTransport.New(logger, agentService, managementHandler, ingestionHandler)
@@ -93,7 +81,7 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 	srv := &Server{
 		config:       cfg,
 		logger:       logger,
-		db:           db,
+		closeDB:      closeDB,
 		storage:      storage,
 		repositories: repositories,
 		grpcServer:   grpcServer,

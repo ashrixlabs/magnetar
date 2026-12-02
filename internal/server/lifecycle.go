@@ -124,9 +124,15 @@ func (s *Server) shutdown(cancel context.CancelFunc, wasStarted bool) {
 		}
 	}
 
-	if s.db != nil {
-		s.db.Close()
-		s.logger.Info("PostgreSQL connection pool closed")
+	if s.closeDB != nil {
+		if err := s.closeDB(); err != nil {
+			shutdownErr = errors.Join(
+				shutdownErr,
+				fmt.Errorf("close database: %w", err),
+			)
+		} else {
+			s.logger.Info("database connection closed")
+		}
 	}
 
 	s.logger.Info("Magnetar server shutdown complete")

@@ -10,8 +10,7 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/config"
-	"github.com/ashrixlabs/magnetar/internal/database"
-	"github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 )
 
 func runCreateAgent(args []string) error {
@@ -67,22 +66,14 @@ func runCreateAgent(args []string) error {
 }
 
 func newCredentialIssuer(ctx context.Context, cfg config.Config) (*agent.AgentService, func(), error) {
-	// Initialize DB and migrations
-	db, err := database.InitializeDBAndMigration(ctx, cfg.Database, slog.Default())
-
+	repositories, closeDB, err := factory.Open(ctx, cfg.Database, slog.Default())
 	if err != nil {
-		return &agent.AgentService{}, db.Close, fmt.Errorf("initialize DB/Migration: %w", err)
+		return &agent.AgentService{}, func() {}, fmt.Errorf("initialize repositories: %w", err)
 	}
 
-	// Repositories
-	repositories, err := repository.NewRepositories(db)
-	if err != nil {
-		db.Close()
-		return &agent.AgentService{}, db.Close, fmt.Errorf("initialize repositories: %w", err)
-	}
-
-	// Initialize the Services
 	agentService := agent.NewAgentService(repositories.Agents, cfg.Agent)
 
-	return agentService, db.Close, nil
+	return agentService, func() {
+		_ = closeDB()
+	}, nil
 }

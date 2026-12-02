@@ -1,4 +1,4 @@
-package repository
+package postgres
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"uuid"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -333,7 +334,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 				size_bytes,
 				source_mtime_ns,
 				source_ctime_ns,
-				created_at
+				committed_at
 			)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		`,
@@ -738,3 +739,5 @@ func scanUploadSession(row pgx.Row) (ingestion.UploadSession, error) {
 	s.State = ingestion.UploadState(state)
 	return s, nil
 }
+
+var _ repository.UploadSessionRepository = (*UploadSessionRepo)(nil)
