@@ -33,8 +33,8 @@ type orderingFile struct {
 	data     []byte
 
 	// Add to orderingFile:
-writeErr error
-syncErr  error
+	writeErr error
+	syncErr  error
 }
 
 func (f *orderingFile) ReadAt(p []byte, off int64) (int, error) {
@@ -45,7 +45,6 @@ func (f *orderingFile) ReadAt(p []byte, off int64) (int, error) {
 	n := copy(p, f.data[off:])
 	return n, nil
 }
-
 
 func (f *orderingFile) WriteAt(p []byte, off int64) (int, error) {
 	f.recorder.add("write")
@@ -66,9 +65,6 @@ func (f *orderingFile) Sync() error {
 	f.recorder.add("sync")
 	return f.syncErr
 }
-
-
-
 
 func (f *orderingFile) Truncate(size int64) error {
 	f.recorder.add("truncate")
@@ -128,7 +124,7 @@ type orderingRepo struct {
 	session  UploadSession
 
 	// Add to orderingRepo:
-advanceErr error
+	advanceErr error
 }
 
 func (r *orderingRepo) GetForUpload(
@@ -158,7 +154,6 @@ func (r *orderingRepo) InitUpload(ctx context.Context, req InitUploadRequest, no
 	return InitUploadResult{}, nil
 }
 
-
 func TestChunkService_UploadChunk_Ordering(t *testing.T) {
 	recorder := &orderingRecorder{}
 
@@ -181,7 +176,17 @@ func TestChunkService_UploadChunk_Ordering(t *testing.T) {
 		},
 	}
 
-	service, err := NewChunkService(repo, storage, 4)
+	a, err := NewUploadAdmission(UploadAdmissionConfig{
+		MaxConcurrentUploads:  2,
+		MaxConcurrentPerAgent: 1,
+		MaxConcurrentStaging:  1,
+		OperationTimeout:      30 * time.Second,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	service, err := NewChunkService(repo, a, &StagingQuota{maxBytes: 1024, usedBytes: 4}, storage, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,9 +230,6 @@ func TestChunkService_UploadChunk_Ordering(t *testing.T) {
 	}
 }
 
-
-
-
 func newOrderingService(
 	t *testing.T,
 	data []byte,
@@ -258,8 +260,17 @@ func newOrderingService(
 			ExpiresAt:     time.Now().Add(time.Hour),
 		},
 	}
+	a, err := NewUploadAdmission(UploadAdmissionConfig{
+		MaxConcurrentUploads:  2,
+		MaxConcurrentPerAgent: 1,
+		MaxConcurrentStaging:  1,
+		OperationTimeout:      30 * time.Second,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	service, err := NewChunkService(repo, storage, 4)
+	service, err := NewChunkService(repo, a, &StagingQuota{maxBytes: 1024, usedBytes: 4}, storage, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +536,17 @@ func TestChunkService_UploadChunk_MissingStagingFileRequiresRecovery(t *testing.
 		},
 	}
 
-	service, err := NewChunkService(repo, storage, 4)
+	a, err := NewUploadAdmission(UploadAdmissionConfig{
+		MaxConcurrentUploads:  2,
+		MaxConcurrentPerAgent: 1,
+		MaxConcurrentStaging:  1,
+		OperationTimeout:      30 * time.Second,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	service, err := NewChunkService(repo, a, &StagingQuota{maxBytes: 1024, usedBytes: 4}, storage, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,9 +592,6 @@ func assertEventOrder(t *testing.T, events []string, expected ...string) {
 		t.Fatalf("events = %v, expected ordered sequence %v", events, expected)
 	}
 }
-
-
-
 
 func TestChunkService_UploadChunk_ConcurrentIdenticalRequests(t *testing.T) {
 	service, repo, _, _ := newOrderingService(t, nil, 0, 10)
@@ -703,7 +721,6 @@ func TestChunkService_UploadChunk_ConcurrentConflictingRequests(t *testing.T) {
 	}
 }
 
-
 func TestChunkService_UploadChunk_RetrySemantics(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -817,7 +834,6 @@ func TestChunkService_UploadChunk_RetrySemantics(t *testing.T) {
 	}
 }
 
-
 func TestChunkService_UploadChunk_RetryEntireDurablePrefix(t *testing.T) {
 	recorder := &orderingRecorder{}
 	file := &orderingFile{
@@ -837,7 +853,17 @@ func TestChunkService_UploadChunk_RetryEntireDurablePrefix(t *testing.T) {
 		},
 	}
 
-	service, err := NewChunkService(repo, storage, 16)
+	a, err := NewUploadAdmission(UploadAdmissionConfig{
+		MaxConcurrentUploads:  2,
+		MaxConcurrentPerAgent: 1,
+		MaxConcurrentStaging:  1,
+		OperationTimeout:      30 * time.Second,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	service, err := NewChunkService(repo, a, &StagingQuota{maxBytes: 1024, usedBytes: 4}, storage, 16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -911,7 +937,6 @@ func TestChunkService_UploadChunk_TruncatesUncommittedTail(t *testing.T) {
 	)
 }
 
-
 func TestChunkService_UploadChunk_StagingShorterThanDurableOffset(t *testing.T) {
 	service, _, _, recorder := newOrderingService(
 		t,
@@ -940,7 +965,6 @@ func TestChunkService_UploadChunk_StagingShorterThanDurableOffset(t *testing.T) 
 	assertNoEvent(t, recorder, "write")
 	assertNoEvent(t, recorder, "advance-offset")
 }
-
 
 func TestChunkService_UploadChunk_ExactRetryDoesNotRewrite(t *testing.T) {
 	service, repo, _, recorder := newOrderingService(

@@ -32,12 +32,17 @@ type ChunkService struct {
 	repo          UploadRepository
 	staging       staging.Storage
 	maxChunkBytes int
-	now           func() time.Time
-	locks         sessionLocker
+
+	admission *UploadAdmission
+	quota     *StagingQuota
+
+	now func() time.Time
 }
 
 func NewChunkService(
 	repo UploadRepository,
+	admission *UploadAdmission,
+	quota *StagingQuota,
 	storage staging.Storage,
 	maxChunkBytes int,
 ) (*ChunkService, error) {
@@ -56,7 +61,8 @@ func NewChunkService(
 		staging:       storage,
 		maxChunkBytes: maxChunkBytes,
 		now:           time.Now,
-		locks:         newSessionLocker(),
+		admission:     admission,
+		quota:         quota,
 	}, nil
 }
 
@@ -70,10 +76,7 @@ func NewChunkService(
 //  4. Return the acknowledgement.
 //
 // Never move the database offset before the staging data is synced.
-func (s *ChunkService) UploadChunk(
-	ctx context.Context,
-	params UploadChunkParams,
-) (UploadChunkResult, error) {
+func (s *ChunkService) UploadChunk(ctx context.Context, params UploadChunkParams) (UploadChunkResult, error) {
 	if err := ctx.Err(); err != nil {
 		return UploadChunkResult{}, err
 	}
@@ -92,11 +95,17 @@ func (s *ChunkService) UploadChunk(
 	// service is writing or comparing them.
 	data := bytes.Clone(params.Data)
 
-	unlock, err := s.locks.Lock(ctx, params.SessionID)
+	ctx, cancel := s.admission.OperationContext(ctx)
+	defer cancel()
+
+	releaseUpload, err := s.admission.AcquireUpload(
+		params.AgentID,
+		params.SessionID,
+	)
 	if err != nil {
 		return UploadChunkResult{}, err
 	}
-	defer unlock()
+	defer releaseUpload()
 
 	session, err := s.repo.GetForUpload(ctx, GetUploadSessionParams{
 		AgentID:   params.AgentID,
@@ -117,10 +126,16 @@ func (s *ChunkService) UploadChunk(
 
 	// Use subtraction to avoid integer overflow in Offset + len(Data).
 	chunkSize := int64(len(data))
-	if params.Offset > session.ExpectedSize ||
-		chunkSize > session.ExpectedSize-params.Offset {
+	if params.Offset > session.ExpectedSize || chunkSize > session.ExpectedSize-params.Offset {
 		return UploadChunkResult{}, ErrInvalidChunk
 	}
+
+	releaseStaging, err := s.admission.AcquireStaging()
+	if err != nil {
+		return UploadChunkResult{}, err
+	}
+
+	defer releaseStaging()
 
 	file, err := s.openStagingFile(params.SessionID, session.DurableOffset)
 	if err != nil {
@@ -133,17 +148,30 @@ func (s *ChunkService) UploadChunk(
 		return UploadChunkResult{}, fmt.Errorf("stat staging file: %w", err)
 	}
 
-	// PostgreSQL is authoritative. A file shorter than its committed
+	oldSize := info.Size()
+	endOffset := params.Offset + int64(len(params.Data))
+
+	growth := endOffset - oldSize
+	growth = max(growth, 0)
+
+	reservation, err := s.admission.ReserveStaging(s.quota, growth)
+	if err != nil {
+		return UploadChunkResult{}, err
+	}
+
+	// DB is authoritative. A file shorter than its committed
 	// offset means acknowledged data is missing. Do not guess or silently
 	// advance the offset; recovery must reconcile this condition.
-	if info.Size() < session.DurableOffset {
+	if oldSize < session.DurableOffset {
 		return UploadChunkResult{}, ErrStagingRecoveryRequired
 	}
 
 	// A previous process may have written and synced bytes but crashed
 	// before committing the offset. Those bytes are an uncommitted tail.
 	// Remove that tail before processing another request.
-	if info.Size() > session.DurableOffset {
+	if oldSize > session.DurableOffset {
+
+		removed := oldSize - session.DurableOffset
 		if err := file.Truncate(session.DurableOffset); err != nil {
 			return UploadChunkResult{}, fmt.Errorf(
 				"truncate uncommitted staging tail: %w", err,
@@ -154,9 +182,15 @@ func (s *ChunkService) UploadChunk(
 				"sync staging after tail truncation: %w", err,
 			)
 		}
+
+		if removed > 0 {
+			if err := s.quota.Release(removed); err != nil {
+				return UploadChunkResult{}, err
+			}
+		}
 	}
 
-	endOffset := params.Offset + chunkSize
+	endOffset = params.Offset + chunkSize
 
 	// A retry can arrive after the server committed the chunk but before
 	// the acknowledgement reached the agent.
@@ -209,6 +243,21 @@ func (s *ChunkService) UploadChunk(
 		return UploadChunkResult{}, fmt.Errorf("sync staging chunk: %w", err)
 	}
 
+	// Update for real file size
+	actualInfo, statErr := file.Stat()
+	if statErr != nil {
+		// Keep the reservation. Releasing it without knowing the
+		// physical file size could undercount staging disk usage.
+		return UploadChunkResult{}, statErr
+	}
+
+	actualGrowth := actualInfo.Size() - oldSize
+	actualGrowth = max(actualGrowth, 0)
+
+	if err := reservation.Finish(actualGrowth); err != nil {
+		return UploadChunkResult{}, err
+	}
+
 	// If cancellation happens after Sync but before this CAS, the file
 	// may contain an uncommitted tail. The next request or recovery pass
 	// truncates it to the database's authoritative durable offset.
@@ -234,20 +283,18 @@ func (s *ChunkService) UploadChunk(
 	}, nil
 }
 
-func (s *ChunkService) openStagingFile(
-	sessionID string,
-	durableOffset int64,
-) (staging.File, error) {
+func (s *ChunkService) openStagingFile(sessionID string, durableOffset int64) (staging.File, error) {
 	file, err := s.staging.Open(sessionID)
 	if err == nil {
 		return file, nil
 	}
 
-	if !errors.Is(err, staging.ErrStagingFileMissing) &&
-		!errors.Is(err, os.ErrNotExist) {
+	if !errors.Is(err, staging.ErrStagingFileMissing) && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 
+	// IN case of any other error then fallback must be that the durable offset is 0, before creating a new
+	// empty file
 	if durableOffset != 0 {
 		return nil, ErrStagingRecoveryRequired
 	}
@@ -259,26 +306,6 @@ func (s *ChunkService) openStagingFile(
 
 	return file, nil
 }
-
-// func (s *ChunkService) openStagingFile(sessionID string) (staging.File, error) {
-// 	file, err := s.staging.Open(sessionID)
-// 	if err == nil {
-// 		return file, nil
-// 	}
-
-// 	if !errors.Is(err, os.ErrNotExist) {
-// 		return nil, err
-// 	}
-
-// 	// A missing file is only recoverable here when the database offset
-// 	// is zero. UploadChunk checks that condition after opening the file.
-// 	file, err = s.staging.Create(sessionID)
-// 	if err != nil {
-// 		return nil, err
-// 	}
-
-// 	return file, nil
-// }
 
 // sessionLocker serializes operations for the same session while allowing
 // independent sessions to transfer concurrently.

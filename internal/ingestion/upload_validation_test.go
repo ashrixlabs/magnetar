@@ -1,5 +1,4 @@
 package ingestion
-
 import (
 	"errors"
 	"testing"

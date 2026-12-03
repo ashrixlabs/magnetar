@@ -31,11 +31,18 @@ var (
 	ErrInvalidUploadOffset       = errors.New("invalid upload offset")
 	ErrContentObjectSizeConflict = errors.New("content hash exists with different size")
 
-	ErrInvalidChunk             = errors.New("invalid upload chunk")
-ErrChunkTooLarge            = errors.New("upload chunk exceeds maximum size")
-ErrChunkGap                 = errors.New("upload chunk has an offset gap")
-ErrChunkConflict            = errors.New("upload chunk conflicts with previously received bytes")
-ErrStagingRecoveryRequired  = errors.New("staging file requires recovery")
+	ErrInvalidChunk            = errors.New("invalid upload chunk")
+	ErrChunkTooLarge           = errors.New("upload chunk exceeds maximum size")
+	ErrChunkGap                = errors.New("upload chunk has an offset gap")
+	ErrChunkConflict           = errors.New("upload chunk conflicts with previously received bytes")
+	ErrStagingRecoveryRequired = errors.New("staging file requires recovery")
+
+	ErrUploadBackpressure   = errors.New("upload capacity exhausted")
+	ErrUploadSessionBusy    = errors.New("upload session is busy")
+	ErrStagingQuotaExceeded = errors.New("staging capacity exhausted")
+	ErrInvalidLimiterKey    = errors.New("invalid limiter key")
+	ErrInvalidQuota         = errors.New("invalid staging quota")
+	ErrInvalidAdmissionConfig = errors.New("invalid upload admission configuration")
 )
 
 type InitUploadRequest struct {
@@ -103,11 +110,6 @@ type UploadRepository interface {
 	GetForUpload(ctx context.Context, params GetUploadSessionParams) (UploadSession, error)
 	AdvanceOffset(ctx context.Context, params AdvanceUploadOffsetParams, now time.Time) error
 }
-
-
-
-
-
 
 type IngestedVersion struct {
 	ID                    string
