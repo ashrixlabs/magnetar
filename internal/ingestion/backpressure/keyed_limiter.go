@@ -1,12 +1,11 @@
-
-package ingestion
+package backpressure
 
 import "sync"
 
 type keyedLimiter struct {
-	mu       sync.Mutex
-	limit    int
-	entries  map[string]int
+	mu      sync.Mutex
+	limit   int
+	entries map[string]int
 }
 
 func newKeyedLimiter(limit int) *keyedLimiter {

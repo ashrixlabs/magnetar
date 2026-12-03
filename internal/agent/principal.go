@@ -4,7 +4,6 @@ import (
 	"context"
 )
 
-
 type Principal struct {
 	AgentID string
 }

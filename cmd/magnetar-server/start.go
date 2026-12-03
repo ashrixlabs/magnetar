@@ -15,7 +15,6 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/server"
 )
 
-
 func runServer(args []string) error {
 	fs := flag.NewFlagSet("magnetar-server", flag.ContinueOnError)
 

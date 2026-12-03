@@ -1,4 +1,4 @@
-package ingestion
+package backpressure
 
 import (
 	"context"
@@ -27,7 +27,7 @@ type UploadAdmission struct {
 func NewUploadAdmission(cfg UploadAdmissionConfig, metrics *UploadMetrics) (*UploadAdmission, error) {
 	if cfg.MaxConcurrentUploads <= 0 || cfg.MaxConcurrentPerAgent <= 0 ||
 		cfg.MaxConcurrentStaging <= 0 || cfg.OperationTimeout <= 0 {
-		return nil, ErrInvalidUploadRequest
+		return nil, ErrInvalidAdmissionConfig
 	}
 
 	if metrics == nil {

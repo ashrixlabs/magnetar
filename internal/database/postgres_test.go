@@ -60,7 +60,6 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	}
 }
 
-
 func TestOpenPostgres(t *testing.T) {
 	dsn := os.Getenv("MAGNETAR_TEST_DATABASE_URL")
 	if dsn == "" {

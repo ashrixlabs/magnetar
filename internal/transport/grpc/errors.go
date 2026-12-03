@@ -8,7 +8,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-
 func mapUploadError(err error) error {
 	switch {
 	case errors.Is(err, ingestion.ErrInvalidUploadRequest):

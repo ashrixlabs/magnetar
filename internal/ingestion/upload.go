@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/ingestion/validation"
 )
 
 type UploadState string
@@ -18,7 +20,7 @@ const (
 )
 
 var (
-	ErrInvalidUploadRequest      = errors.New("invalid upload request")
+	ErrInvalidUploadRequest      = validation.ErrInvalidUploadRequest
 	ErrSourceNotFound            = errors.New("source not found")
 	ErrSourceDisabled            = errors.New("source disabled")
 	ErrSourceFileTooLarge        = errors.New("source file too large")
@@ -36,13 +38,6 @@ var (
 	ErrChunkGap                = errors.New("upload chunk has an offset gap")
 	ErrChunkConflict           = errors.New("upload chunk conflicts with previously received bytes")
 	ErrStagingRecoveryRequired = errors.New("staging file requires recovery")
-
-	ErrUploadBackpressure   = errors.New("upload capacity exhausted")
-	ErrUploadSessionBusy    = errors.New("upload session is busy")
-	ErrStagingQuotaExceeded = errors.New("staging capacity exhausted")
-	ErrInvalidLimiterKey    = errors.New("invalid limiter key")
-	ErrInvalidQuota         = errors.New("invalid staging quota")
-	ErrInvalidAdmissionConfig = errors.New("invalid upload admission configuration")
 )
 
 type InitUploadRequest struct {
@@ -109,6 +104,21 @@ type UploadRepository interface {
 	InitUpload(ctx context.Context, req InitUploadRequest, now time.Time, sessionTTL time.Duration) (InitUploadResult, error)
 	GetForUpload(ctx context.Context, params GetUploadSessionParams) (UploadSession, error)
 	AdvanceOffset(ctx context.Context, params AdvanceUploadOffsetParams, now time.Time) error
+}
+
+type UploadChunkParams struct {
+	AgentID   string
+	SessionID string
+	Offset    int64
+	Data      []byte
+}
+
+type UploadChunkResult struct {
+	// DurableOffset is the authoritative offset committed in PostgreSQL.
+	DurableOffset int64
+
+	// Duplicate indicates that this exact chunk had already been accepted.
+	Duplicate bool
 }
 
 type IngestedVersion struct {

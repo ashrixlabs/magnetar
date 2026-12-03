@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-
 type UploadState string
 
 const (
@@ -18,7 +17,6 @@ const (
 	UploadStateExpired    UploadState = "EXPIRED"
 	UploadStateSuperseded UploadState = "SUPERSEDED"
 )
-
 
 var ErrKnownRevisionAhead = errors.New("known configuration revision is ahead of assigned revision")
 
@@ -52,4 +50,3 @@ type AgentConfigRepository interface {
 	UpdateAppliedRevision(ctx context.Context, agentID string, appliedRevision int64) error
 	CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (AgentConfig, error)
 }
-

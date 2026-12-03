@@ -1,6 +1,5 @@
 package s3
 
-
 import (
 	"encoding/hex"
 	"strings"

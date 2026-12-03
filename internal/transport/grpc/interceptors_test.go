@@ -12,11 +12,11 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/repository"
-	"uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"uuid"
 )
 
 func TestRequestIDUnary_GeneratesRequestID(t *testing.T) {
@@ -280,8 +280,8 @@ func TestAuthenticationUnary(t *testing.T) {
 			name:          "valid active agent",
 			authorization: []string{"Bearer " + issued.Plaintext},
 			agent: agent.Agent{
-				ID:     "agent-123",
-				Status: agent.AgentStatusActive,
+				ID:                  "agent-123",
+				Status:              agent.AgentStatusActive,
 				CredentialExpiresAt: time.Now().Add(30 * time.Second),
 			},
 			wantCode:      codes.OK,
@@ -434,52 +434,51 @@ func TestAuthenticationUnary(t *testing.T) {
 	}
 }
 
-
 func TestAuthenticationRejectsExpiredCredential(t *testing.T) {
-    issued, err := agent.GenerateCredential()
-    if err != nil {
-        t.Fatal(err)
-    }
+	issued, err := agent.GenerateCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
 
-    now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 
-    agent := agent.Agent{
-        ID:                  uuid.New().String(),
-        Status:              agent.AgentStatusActive,
-        CredentialExpiresAt: now,
-    }
+	agent := agent.Agent{
+		ID:                  uuid.New().String(),
+		Status:              agent.AgentStatusActive,
+		CredentialExpiresAt: now,
+	}
 
-    authenticator := &fakeAgentAuthenticator{
-        agent: agent,
-    }
+	authenticator := &fakeAgentAuthenticator{
+		agent: agent,
+	}
 
-    interceptor := AuthenticationUnary(
-        authenticator,
-        func() time.Time { return now },
-    )
+	interceptor := AuthenticationUnary(
+		authenticator,
+		func() time.Time { return now },
+	)
 
-    ctx := metadata.NewIncomingContext(
-        context.Background(),
-        metadata.Pairs("authorization", "Bearer "+issued.Plaintext),
-    )
+	ctx := metadata.NewIncomingContext(
+		context.Background(),
+		metadata.Pairs("authorization", "Bearer "+issued.Plaintext),
+	)
 
-    handlerCalled := false
+	handlerCalled := false
 
-    _, err = interceptor(
-        ctx,
-        nil,
-        &grpc.UnaryServerInfo{FullMethod: "/magnetar.IngestionService/UploadChunk"},
-        func(context.Context, any) (any, error) {
-            handlerCalled = true
-            return nil, nil
-        },
-    )
+	_, err = interceptor(
+		ctx,
+		nil,
+		&grpc.UnaryServerInfo{FullMethod: "/magnetar.IngestionService/UploadChunk"},
+		func(context.Context, any) (any, error) {
+			handlerCalled = true
+			return nil, nil
+		},
+	)
 
-    if status.Code(err) != codes.Unauthenticated {
-        t.Fatalf("expected Unauthenticated, got %v", status.Code(err))
-    }
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated, got %v", status.Code(err))
+	}
 
-    if handlerCalled {
-        t.Fatal("handler must not execute for an expired credential")
-    }
+	if handlerCalled {
+		t.Fatal("handler must not execute for an expired credential")
+	}
 }

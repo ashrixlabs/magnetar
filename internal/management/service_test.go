@@ -9,8 +9,8 @@ import (
 )
 
 type mockAgentRepo struct {
-	lastSeen        time.Time
-	err             error
+	lastSeen time.Time
+	err      error
 }
 
 func (m *mockAgentRepo) UpdateLastSeen(_ context.Context, _ string, at time.Time) error {
@@ -110,7 +110,7 @@ func TestHeartbeat(t *testing.T) {
 	result, err := service.Heartbeat(
 		context.Background(),
 		"agent-1",
-        0,
+		0,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestHeartbeatPropagatesLastSeenError(t *testing.T) {
 	_, err := service.Heartbeat(
 		context.Background(),
 		"agent-1",
-        1,
+		1,
 	)
 	if err == nil {
 		t.Fatal("expected error")

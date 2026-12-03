@@ -22,7 +22,6 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
-
 const bufSize = 1024 * 1024
 
 type testGRPCServer struct {
@@ -32,34 +31,34 @@ type testGRPCServer struct {
 }
 
 type mockManagementService struct {
-    heartbeatResult management.HeartbeatResult
-    configResult    management.ConfigResult
+	heartbeatResult management.HeartbeatResult
+	configResult    management.ConfigResult
 
-    heartbeatAgentID string
-    configAgentID    string
-    knownRevision    int64
+	heartbeatAgentID string
+	configAgentID    string
+	knownRevision    int64
 
-    heartbeatErr error
-    configErr    error
+	heartbeatErr error
+	configErr    error
 }
 
 func (m *mockManagementService) Heartbeat(
-    _ context.Context,
-    agentID string,
+	_ context.Context,
+	agentID string,
 	appliedRevision int64,
 ) (management.HeartbeatResult, error) {
-    m.heartbeatAgentID = agentID
-    return m.heartbeatResult, m.heartbeatErr
+	m.heartbeatAgentID = agentID
+	return m.heartbeatResult, m.heartbeatErr
 }
 
 func (m *mockManagementService) GetConfig(
-    _ context.Context,
-    agentID string,
-    revision int64,
+	_ context.Context,
+	agentID string,
+	revision int64,
 ) (management.ConfigResult, error) {
-    m.configAgentID = agentID
-    m.knownRevision = revision
-    return m.configResult, m.configErr
+	m.configAgentID = agentID
+	m.knownRevision = revision
+	return m.configResult, m.configErr
 }
 
 type uploadOpenerStub struct {
@@ -80,7 +79,6 @@ func (s *uploadOpenerStub) OpenOrResumeUpload(
 	return s.result, s.err
 }
 
-
 // fakeAgentAuthenticator implements interceptors.AgentAuthenticator.
 type fakeAgentAuthenticator struct {
 	agent             agent.Agent
@@ -88,10 +86,9 @@ type fakeAgentAuthenticator struct {
 	credentialForTest string
 }
 
-
 // GetAgentByCredentialHash implements [grpc.AgentAuthenticator].
 func (f *fakeAgentAuthenticator) GetAgentByCredentialHash(ctx context.Context, hash string) (agent.Agent, error) {
-	return f.GetByCredentialHash(ctx,hash)
+	return f.GetByCredentialHash(ctx, hash)
 }
 
 func (f *fakeAgentAuthenticator) GetByCredentialHash(
@@ -110,12 +107,10 @@ func (f *fakeAgentAuthenticator) GetByCredentialHash(
 	return f.agent, f.err
 }
 
-
-func (f *fakeAgentAuthenticator) UpdateLastSeen(_ context.Context, agentID string, at time.Time )  error {
-    f.agent.LastSeenAt = &at
+func (f *fakeAgentAuthenticator) UpdateLastSeen(_ context.Context, agentID string, at time.Time) error {
+	f.agent.LastSeenAt = &at
 	return nil
 }
-
 
 // Test-only credential used by the fake authenticator.
 var _ = (*fakeAgentAuthenticator)(nil)
@@ -130,10 +125,10 @@ func newTestGRPCServer(t *testing.T) *testGRPCServer {
 
 	agentService := &fakeAgentAuthenticator{
 		agent: agent.Agent{
-			ID:     "test-agent-id",
-			Name:   "test-agent",
-			Status: agent.AgentStatusActive,
-			CredentialExpiresAt: time.Now().Add(30 *time.Second),
+			ID:                  "test-agent-id",
+			Name:                "test-agent",
+			Status:              agent.AgentStatusActive,
+			CredentialExpiresAt: time.Now().Add(30 * time.Second),
 		},
 		credentialForTest: issued.Plaintext,
 	}
@@ -142,11 +137,11 @@ func newTestGRPCServer(t *testing.T) *testGRPCServer {
 	listener := bufconn.Listen(bufSize)
 
 	// managementService := management.NewService(agentService, &mockManagementService{})
-	
+
 	server := grpcTransport.New(
 		slog.Default(),
 		agentService,
-		grpcTransport.NewManagementHandler(&mockManagementService{}), 
+		grpcTransport.NewManagementHandler(&mockManagementService{}),
 		grpcTransport.NewIngestionHandler(&uploadOpenerStub{}),
 	)
 
@@ -277,8 +272,8 @@ func TestGRPCServer_IngestionServiceRegistered(t *testing.T) {
 			SourceId:              "test-source",
 			RelativePath:          "documents/example.pdf",
 			ObservationGeneration: 1,
-			ExpectedSize:              100,
-			ExpectedSha256:                make([]byte, 32),
+			ExpectedSize:          100,
+			ExpectedSha256:        make([]byte, 32),
 		},
 		grpc.Header(&header),
 	)

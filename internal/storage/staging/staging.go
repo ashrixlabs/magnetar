@@ -6,11 +6,10 @@ import (
 )
 
 var (
-	ErrInvalidSessionID = errors.New("invalid upload session ID")
-	ErrClosed           = errors.New("staging storage is closed")
-	ErrNotRegularFile   = errors.New("staging entry is not a regular file")
-ErrStagingFileMissing = errors.New("staging file missing")
-
+	ErrInvalidSessionID   = errors.New("invalid upload session ID")
+	ErrClosed             = errors.New("staging storage is closed")
+	ErrNotRegularFile     = errors.New("staging entry is not a regular file")
+	ErrStagingFileMissing = errors.New("staging file missing")
 )
 
 type File interface {
@@ -37,4 +36,3 @@ type RecoveryStorage interface {
 	Storage
 	List() ([]Entry, error)
 }
-

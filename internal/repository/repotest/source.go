@@ -39,7 +39,6 @@ func seedSource(t *testing.T, ctx context.Context, h *SharedRepoForDBBackends, r
 	return id
 }
 
-
 func runSourceSuite(t *testing.T, newHarness func(t *testing.T) *SharedRepoForDBBackends) {
 	h := newHarness(t)
 	ctx := context.Background()

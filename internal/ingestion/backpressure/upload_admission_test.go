@@ -1,4 +1,4 @@
-package ingestion
+package backpressure
 
 import (
 	"context"
@@ -150,7 +150,6 @@ func TestUploadAdmission_ReleaseAllCapacity(t *testing.T) {
 		t.Fatalf("expected zero active uploads, got %d", snapshot.ActiveUploads)
 	}
 }
-
 
 func TestUploadAdmission_OperationContext(t *testing.T) {
 	a := newTestAdmission(t)

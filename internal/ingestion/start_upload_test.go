@@ -6,9 +6,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/validation"
+	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 	"github.com/google/uuid"
 )
 
+var SHA256Size = validation.SHA256Size
+
+func validInitUploadRequest() InitUploadRequest {
+	return InitUploadRequest{
+		AgentID:               "agent-1",
+		SourceID:              "source-id",
+		RelativePath:          "documents/report.pdf",
+		ObservationGeneration: 1,
+		ExpectedSize:          1024,
+		ExpectedSHA256:        make([]byte, SHA256Size),
+	}
+}
 
 type uploadRepoStub struct {
 	called bool
@@ -58,9 +73,15 @@ func TestUploadService_OpenOrResumeUpload(t *testing.T) {
 	}
 
 	repo := &uploadRepoStub{result: expected}
-	svc := NewUploadService(repo, ttl)
+	svc, err := NewIngestionService(
+		repo,
+		&backpressure.UploadAdmission{},
+		ttl,
+		&backpressure.StagingQuota{},
+		&staging.Filesystem{},
+		10000,
+	)
 	svc.now = func() time.Time { return now }
-
 
 	got, err := svc.OpenOrResumeUpload(context.Background(), req)
 	if err != nil {
@@ -86,12 +107,19 @@ func TestUploadService_OpenOrResumeUpload(t *testing.T) {
 
 func TestUploadService_RejectsInvalidRequestBeforeRepository(t *testing.T) {
 	repo := &uploadRepoStub{}
-	svc := NewUploadService(repo, time.Minute)
+	svc, err := NewIngestionService(
+		repo,
+		&backpressure.UploadAdmission{},
+		time.Minute,
+		&backpressure.StagingQuota{},
+		&staging.Filesystem{},
+		10000,
+	)
 
 	req := validInitUploadRequest()
 	req.ExpectedSize = -1
 
-	_, err := svc.OpenOrResumeUpload(context.Background(), req)
+	_, err = svc.OpenOrResumeUpload(context.Background(), req)
 
 	if !errors.Is(err, ErrInvalidUploadRequest) {
 		t.Fatalf("expected ErrInvalidUploadRequest, got %v", err)
@@ -103,12 +131,23 @@ func TestUploadService_RejectsInvalidRequestBeforeRepository(t *testing.T) {
 
 func TestUploadService_RejectsMissingAgent(t *testing.T) {
 	repo := &uploadRepoStub{}
-	svc := NewUploadService(repo, time.Minute)
+	svc, err := NewIngestionService(
+		repo,
+		&backpressure.UploadAdmission{},
+		time.Minute,
+		&backpressure.StagingQuota{},
+		&staging.Filesystem{},
+		10000,
+	)
+
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	req := validInitUploadRequest()
 	req.AgentID = ""
 
-	_, err := svc.OpenOrResumeUpload(
+	_, err = svc.OpenOrResumeUpload(
 		context.Background(),
 		req,
 	)
@@ -123,9 +162,20 @@ func TestUploadService_RejectsMissingAgent(t *testing.T) {
 
 func TestUploadService_RejectsInvalidSessionTTL(t *testing.T) {
 	repo := &uploadRepoStub{}
-	svc := NewUploadService(repo, 0)
+	svc, err := NewIngestionService(
+		repo,
+		&backpressure.UploadAdmission{},
+		0,
+		&backpressure.StagingQuota{},
+		&staging.Filesystem{},
+		10000,
+	)
 
-	_, err := svc.OpenOrResumeUpload(
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = svc.OpenOrResumeUpload(
 		context.Background(),
 		validInitUploadRequest(),
 	)
@@ -141,9 +191,20 @@ func TestUploadService_RejectsInvalidSessionTTL(t *testing.T) {
 func TestUploadService_PropagatesRepositoryError(t *testing.T) {
 	repoErr := errors.New("database unavailable")
 	repo := &uploadRepoStub{err: repoErr}
-	svc := NewUploadService(repo, time.Minute)
+	svc, err := NewIngestionService(
+		repo,
+		&backpressure.UploadAdmission{},
+		time.Minute,
+		&backpressure.StagingQuota{},
+		&staging.Filesystem{},
+		10000,
+	)
 
-	_, err := svc.OpenOrResumeUpload(
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = svc.OpenOrResumeUpload(
 		context.Background(),
 		validInitUploadRequest(),
 	)

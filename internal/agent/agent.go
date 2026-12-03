@@ -12,9 +12,8 @@ var (
 	ErrAgentDisabled     = errors.New("agent disabled")
 	ErrAgentExpired      = errors.New("credential expired disabled")
 	ErrPrincipalNotFound = errors.New("authenticated principal not found")
-	ErrNotFound = errors.New("not found")
+	ErrNotFound          = errors.New("not found")
 )
-
 
 type AgentStatus string
 
@@ -22,7 +21,6 @@ const (
 	AgentStatusActive   AgentStatus = "ACTIVE"
 	AgentStatusDisabled AgentStatus = "DISABLED"
 )
-
 
 type IssuedAgent struct {
 	ID                  string
@@ -56,7 +54,6 @@ type Agent struct {
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 }
-
 
 type AgentRepository interface {
 	Create(ctx context.Context, params CreateAgentParams, credentialHash []byte) error

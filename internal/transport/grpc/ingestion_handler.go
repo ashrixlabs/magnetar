@@ -14,7 +14,7 @@ import (
 )
 
 type UploadOpener interface {
-	OpenOrResumeUpload(ctx context.Context,req ingestion.InitUploadRequest) (ingestion.InitUploadResult, error)
+	OpenOrResumeUpload(ctx context.Context, req ingestion.InitUploadRequest) (ingestion.InitUploadResult, error)
 }
 
 type IngestionHandler struct {
@@ -42,7 +42,7 @@ func (h *IngestionHandler) OpenOrResumeUpload(ctx context.Context, req *pb.OpenO
 	}
 
 	domainReq := ingestion.InitUploadRequest{
-		AgentID: principal.AgentID,
+		AgentID:               principal.AgentID,
 		SourceID:              req.SourceId,
 		RelativePath:          req.GetRelativePath(),
 		ObservationGeneration: req.GetObservationGeneration(),
@@ -82,8 +82,6 @@ func (h *IngestionHandler) FinalizeUpload(ctx context.Context, req *pb.FinalizeU
 	_ = principal.AgentID
 	return nil, status.Error(codes.Unimplemented, "not implemented")
 }
-
-
 
 func uploadResultToProto(result ingestion.InitUploadResult) *proto.OpenOrResumeUploadResponse {
 	resp := &proto.OpenOrResumeUploadResponse{}

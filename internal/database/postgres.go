@@ -27,6 +27,7 @@ type Config struct {
 type gooseSlogAdapter struct {
 	l *slog.Logger
 }
+
 func (a *gooseSlogAdapter) Fatalf(format string, v ...any) {
 	a.l.Error(fmt.Sprintf(format, v...))
 	os.Exit(1)

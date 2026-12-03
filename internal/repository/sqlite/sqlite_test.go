@@ -127,7 +127,7 @@ func TestSQLiteRepositories_Compliance(t *testing.T) {
 					t.Fatalf("load max generation: %v", err)
 				}
 				return int(maxGeneration)
-			},	
+			},
 			UpdateUploadSessionExpiry: func(ctx context.Context, id string, expiryDate time.Time) error {
 				_, err := db.ExecContext(ctx, `
 					UPDATE upload_sessions

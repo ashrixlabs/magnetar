@@ -3,30 +3,19 @@ package ingestion
 import (
 	"context"
 	"fmt"
-	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/ingestion/validation"
 )
 
-
-type UploadService struct {
-	repo       UploadRepository
-	sessionTTL time.Duration
-	now        func() time.Time
-}
-
-func NewUploadService(repo UploadRepository, sessionTTL time.Duration) *UploadService {
-	return &UploadService{
-		repo:       repo,
-		sessionTTL: sessionTTL,
-		now:        time.Now,
-	}
-}
-
-func (s *UploadService) OpenOrResumeUpload(ctx context.Context, req InitUploadRequest) (InitUploadResult, error) {
+func (s *IngestionService) OpenOrResumeUpload(ctx context.Context, req InitUploadRequest) (InitUploadResult, error) {
 	if req.AgentID == "" {
 		return InitUploadResult{}, fmt.Errorf("%w: missing authenticated agent", ErrInvalidUploadRequest)
 	}
 
-	if err := ValidateInitUploadRequest(req); err != nil {
+	if err := validation.ValidateInitUploadRequest(
+		req.SourceID, req.RelativePath, req.ObservationGeneration,
+		req.ExpectedSize, req.ExpectedSHA256,
+	); err != nil {
 		return InitUploadResult{}, err
 	}
 

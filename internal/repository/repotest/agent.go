@@ -18,7 +18,7 @@ func testHash(seed string) []byte {
 	return sum[:]
 }
 
-func seedAgent(t *testing.T, ctx context.Context,shrepo *SharedRepoForDBBackends, repos *repository.Repositories, name string) (string, []byte) {
+func seedAgent(t *testing.T, ctx context.Context, shrepo *SharedRepoForDBBackends, repos *repository.Repositories, name string) (string, []byte) {
 	t.Helper()
 
 	id := uuid.NewString()
@@ -27,7 +27,7 @@ func seedAgent(t *testing.T, ctx context.Context,shrepo *SharedRepoForDBBackends
 
 	err := repos.Agents.Create(ctx, agent.CreateAgentParams{
 		ID:                  id,
-		Name:                name,	
+		Name:                name,
 		CredentialExpiresAt: expires,
 	}, hash)
 	if err != nil {
@@ -97,7 +97,7 @@ func runAgentSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRepoForDBB
 		h := sharedRepo(t)
 		ctx := context.Background()
 
-		id, oldHash := seedAgent(t, ctx,h, h.Repos, "edge-2")
+		id, oldHash := seedAgent(t, ctx, h, h.Repos, "edge-2")
 		seenAt := time.Now().UTC().Truncate(time.Microsecond)
 
 		if err := h.Repos.Agents.UpdateLastSeen(ctx, id, seenAt); err != nil {

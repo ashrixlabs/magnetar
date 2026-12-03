@@ -7,45 +7,29 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
-type UploadChunkParams struct {
-	AgentID   string
-	SessionID string
-	Offset    int64
-	Data      []byte
-}
-
-type UploadChunkResult struct {
-	// DurableOffset is the authoritative offset committed in PostgreSQL.
-	DurableOffset int64
-
-	// Duplicate indicates that this exact chunk had already been accepted.
-	Duplicate bool
-}
-
-type ChunkService struct {
+type IngestionService struct {
 	repo          UploadRepository
+	sessionTTL    time.Duration
 	staging       staging.Storage
 	maxChunkBytes int
-
-	admission *UploadAdmission
-	quota     *StagingQuota
-
-	now func() time.Time
+	admission     *UploadAdmission
+	quota         *StagingQuota
+	now           func() time.Time
 }
 
-func NewChunkService(
+func NewIngestionService(
 	repo UploadRepository,
 	admission *UploadAdmission,
+	sessionTTL time.Duration,
 	quota *StagingQuota,
 	storage staging.Storage,
 	maxChunkBytes int,
-) (*ChunkService, error) {
+) (*IngestionService, error) {
 	if repo == nil {
 		return nil, errors.New("upload transfer repository is required")
 	}
@@ -56,10 +40,11 @@ func NewChunkService(
 		return nil, errors.New("maximum chunk size must be positive")
 	}
 
-	return &ChunkService{
+	return &IngestionService{
 		repo:          repo,
 		staging:       storage,
 		maxChunkBytes: maxChunkBytes,
+		sessionTTL:    sessionTTL,
 		now:           time.Now,
 		admission:     admission,
 		quota:         quota,
@@ -76,7 +61,7 @@ func NewChunkService(
 //  4. Return the acknowledgement.
 //
 // Never move the database offset before the staging data is synced.
-func (s *ChunkService) UploadChunk(ctx context.Context, params UploadChunkParams) (UploadChunkResult, error) {
+func (s *IngestionService) UploadChunk(ctx context.Context, params UploadChunkParams) (UploadChunkResult, error) {
 	if err := ctx.Err(); err != nil {
 		return UploadChunkResult{}, err
 	}
@@ -283,7 +268,7 @@ func (s *ChunkService) UploadChunk(ctx context.Context, params UploadChunkParams
 	}, nil
 }
 
-func (s *ChunkService) openStagingFile(sessionID string, durableOffset int64) (staging.File, error) {
+func (s *IngestionService) openStagingFile(sessionID string, durableOffset int64) (staging.File, error) {
 	file, err := s.staging.Open(sessionID)
 	if err == nil {
 		return file, nil
@@ -305,116 +290,4 @@ func (s *ChunkService) openStagingFile(sessionID string, durableOffset int64) (s
 	}
 
 	return file, nil
-}
-
-// sessionLocker serializes operations for the same session while allowing
-// independent sessions to transfer concurrently.
-// type sessionLocker struct {
-// 	mu    sync.Mutex
-// 	locks map[string]*sessionLock
-// }
-
-// type sessionLock struct {
-// 	mu   sync.Mutex
-// 	refs int
-// }
-
-// func newSessionLocker() sessionLocker {
-// 	return sessionLocker{
-// 		locks: make(map[string]*sessionLock),
-// 	}
-// }
-
-// func (l *sessionLocker) Lock(key string) func() {
-// 	l.mu.Lock()
-
-// 	entry := l.locks[key]
-// 	if entry == nil {
-// 		entry = &sessionLock{}
-// 		l.locks[key] = entry
-// 	}
-// 	entry.refs++
-
-// 	l.mu.Unlock()
-
-// 	entry.mu.Lock()
-
-// 	return func() {
-// 		entry.mu.Unlock()
-
-// 		l.mu.Lock()
-// 		entry.refs--
-// 		if entry.refs == 0 {
-// 			delete(l.locks, key)
-// 		}
-// 		l.mu.Unlock()
-// 	}
-// }
-
-type sessionLocker struct {
-	mu    sync.Mutex
-	locks map[string]*sessionLock
-}
-
-type sessionLock struct {
-	token chan struct{}
-	refs  int
-}
-
-func newSessionLocker() sessionLocker {
-	return sessionLocker{
-		locks: make(map[string]*sessionLock),
-	}
-}
-
-func (l *sessionLocker) Lock(
-	ctx context.Context,
-	key string,
-) (func(), error) {
-	l.mu.Lock()
-
-	entry := l.locks[key]
-	if entry == nil {
-		entry = &sessionLock{
-			token: make(chan struct{}, 1),
-		}
-		entry.token <- struct{}{}
-		l.locks[key] = entry
-	}
-
-	entry.refs++
-	l.mu.Unlock()
-
-	select {
-	case <-ctx.Done():
-		l.releaseReference(key, entry)
-		return nil, ctx.Err()
-
-	case <-entry.token:
-	}
-
-	var once sync.Once
-
-	unlock := func() {
-		once.Do(func() {
-			entry.token <- struct{}{}
-			l.releaseReference(key, entry)
-		})
-	}
-
-	return unlock, nil
-}
-
-func (l *sessionLocker) releaseReference(
-	key string,
-	entry *sessionLock,
-) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	entry.refs--
-
-	if entry.refs == 0 {
-		delete(l.locks, key)
-	}
 }

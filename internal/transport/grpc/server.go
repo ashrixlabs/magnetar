@@ -25,7 +25,6 @@ func New(logger *slog.Logger, agentService AgentAuthenticator, management *Manag
 		grpc.MaxRecvMsgSize(8*1024*1024),
 		grpc.MaxSendMsgSize(8*1024*1024),
 
-
 		grpc.ChainUnaryInterceptor(
 			RequestIDUnary(),
 			RecoveryUnary(logger),
@@ -52,16 +51,16 @@ func New(logger *slog.Logger, agentService AgentAuthenticator, management *Manag
 }
 
 func (s *Server) Serve(listener net.Listener) error {
-    if listener == nil {
-        return errors.New("grpc listener is nil")
-    }
+	if listener == nil {
+		return errors.New("grpc listener is nil")
+	}
 
-    s.logger.Info(
-        "grpc server listening",
-        "address", listener.Addr().String(),
-    )
+	s.logger.Info(
+		"grpc server listening",
+		"address", listener.Addr().String(),
+	)
 
-    return s.server.Serve(listener)
+	return s.server.Serve(listener)
 }
 
 func (s *Server) GracefulStop(ctx context.Context) error {

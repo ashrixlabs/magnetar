@@ -6,7 +6,6 @@ import (
 	"log/slog"
 )
 
-
 // Test Function
 func InitializeStorage(ctx context.Context, cfg Config, logger *slog.Logger) (*Store, error) {
 	s3Client, err := NewClient(ctx, cfg)

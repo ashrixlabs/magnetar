@@ -87,10 +87,10 @@ func mapManagementError(err error) error {
 	case errors.Is(err, pgx.ErrNoRows):
 		return status.Error(codes.NotFound, "agent not found")
 	case errors.Is(err, management.ErrKnownRevisionAhead):
-    return status.Error(
-        codes.FailedPrecondition,
-        "known configuration revision is ahead of assigned revision",
-    )
+		return status.Error(
+			codes.FailedPrecondition,
+			"known configuration revision is ahead of assigned revision",
+		)
 
 	default:
 		return status.Error(

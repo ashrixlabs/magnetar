@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-
-
 type Service struct {
 	configs AgentConfigRepository
 	agents  AgentRepository

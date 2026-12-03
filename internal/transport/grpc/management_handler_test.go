@@ -118,7 +118,7 @@ func TestManagementHandler_GetConfig(t *testing.T) {
 		configResult: management.ConfigResult{
 			Revision:    5,
 			Config:      config,
-			UpdatedAt: time.Now(),
+			UpdatedAt:   time.Now(),
 			NotModified: false,
 		},
 	}

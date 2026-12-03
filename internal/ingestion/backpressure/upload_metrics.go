@@ -1,5 +1,4 @@
-
-package ingestion
+package backpressure
 
 import (
 	"sync"
@@ -7,8 +6,8 @@ import (
 )
 
 type UploadMetrics struct {
-	activeUploads  atomic.Int64
-	activeStaging  atomic.Int64
+	activeUploads atomic.Int64
+	activeStaging atomic.Int64
 
 	rejections sync.Map // map[string]*atomic.Uint64
 }

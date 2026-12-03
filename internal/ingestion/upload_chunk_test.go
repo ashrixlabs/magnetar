@@ -11,6 +11,17 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
+func newTestStagingQuota(t *testing.T) *StagingQuota {
+	t.Helper()
+
+	quota, err := NewStagingQuota(1024, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return quota
+}
+
 type orderingRecorder struct {
 	mu     sync.Mutex
 	events []string
@@ -186,7 +197,7 @@ func TestChunkService_UploadChunk_Ordering(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	service, err := NewChunkService(repo, a, &StagingQuota{maxBytes: 1024, usedBytes: 4}, storage, 4)
+	service, err := NewIngestionService(repo, a, 5*time.Second, newTestStagingQuota(t), storage, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +246,7 @@ func newOrderingService(
 	data []byte,
 	durableOffset int64,
 	expectedSize int64,
-) (*ChunkService, *orderingRepo, *orderingFile, *orderingRecorder) {
+) (*IngestionService, *orderingRepo, *orderingFile, *orderingRecorder) {
 	t.Helper()
 
 	recorder := &orderingRecorder{}
@@ -261,16 +272,16 @@ func newOrderingService(
 		},
 	}
 	a, err := NewUploadAdmission(UploadAdmissionConfig{
-		MaxConcurrentUploads:  2,
-		MaxConcurrentPerAgent: 1,
-		MaxConcurrentStaging:  1,
+		MaxConcurrentUploads:  100,
+		MaxConcurrentPerAgent: 100,
+		MaxConcurrentStaging:  2,
 		OperationTimeout:      30 * time.Second,
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	service, err := NewChunkService(repo, a, &StagingQuota{maxBytes: 1024, usedBytes: 4}, storage, 4)
+	service, err := NewIngestionService(repo, a, 5*time.Second, newTestStagingQuota(t), storage, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,11 +406,11 @@ func TestChunkService_UploadChunk_RejectsPartialOverlap(t *testing.T) {
 	}
 }
 
-func serviceTestFile(service *ChunkService) *orderingFile {
+func serviceTestFile(service *IngestionService) *orderingFile {
 	return service.staging.(*orderingStorage).file
 }
 
-func serviceTestRepo(service *ChunkService) *orderingRepo {
+func serviceTestRepo(service *IngestionService) *orderingRepo {
 	return service.repo.(*orderingRepo)
 }
 
@@ -546,7 +557,7 @@ func TestChunkService_UploadChunk_MissingStagingFileRequiresRecovery(t *testing.
 		t.Fatal(err)
 	}
 
-	service, err := NewChunkService(repo, a, &StagingQuota{maxBytes: 1024, usedBytes: 4}, storage, 4)
+	service, err := NewIngestionService(repo, a, 5*time.Second, newTestStagingQuota(t), storage, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -863,7 +874,7 @@ func TestChunkService_UploadChunk_RetryEntireDurablePrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	service, err := NewChunkService(repo, a, &StagingQuota{maxBytes: 1024, usedBytes: 4}, storage, 16)
+	service, err := NewIngestionService(repo, a, 5*time.Second, newTestStagingQuota(t), storage, 16)
 	if err != nil {
 		t.Fatal(err)
 	}

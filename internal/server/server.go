@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
+	"path"
 	"sync"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
+	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
 )
 
@@ -67,10 +70,55 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 		return &Server{}, fmt.Errorf("initialize storage: %w", err)
 	}
 
-	// Initialize the Services
+	// BackPressure Config
+	ingestionBackpressure, err := ingestion.NewUploadAdmission(
+		ingestion.UploadAdmissionConfig{
+			MaxConcurrentUploads:  10,
+			MaxConcurrentPerAgent: 10,
+			MaxConcurrentStaging:  10,
+			OperationTimeout:      10,
+		}, &ingestion.UploadMetrics{},
+	)
+
+	if err != nil {
+		_ = closeDB()
+		return &Server{}, fmt.Errorf("ingestion backpressure: %w", err)
+	}
+
+	// Staging Quota size
+	stagingQuota, err := ingestion.NewStagingQuota(2096, 0)
+
+	if err != nil {
+		_ = closeDB()
+		return &Server{}, fmt.Errorf("staging quota storage: %w", err)
+	}
+
+	// Staging file Storage
+	stagingStorage, err := staging.NewFilesystem(path.Join(os.TempDir(), "magnetar"))
+
+	if err != nil {
+		_ = closeDB()
+		return &Server{}, fmt.Errorf("staging quota storage: %w", err)
+	}
+
+	// Ingestion ingestion service
+	ingestionService, err := ingestion.NewIngestionService(
+		repositories.UploadSessions,
+		ingestionBackpressure,
+		10*time.Second,
+		stagingQuota,
+		stagingStorage,
+		10000,
+	)
+
+	if err != nil {
+		_ = closeDB()
+		return &Server{}, fmt.Errorf("staging quota storage: %w", err)
+	}
+
+	// Initialize other Services
 	agentService := agent.NewAgentService(repositories.Agents, cfg.Agent)
 	managementService := management.NewService(repositories.Agents, repositories.AgentConfigs)
-	ingestionService := ingestion.NewUploadService(repositories.UploadSessions, time.Hour)
 
 	managementHandler := grpcTransport.NewManagementHandler(managementService)
 	ingestionHandler := grpcTransport.NewIngestionHandler(ingestionService)

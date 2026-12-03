@@ -11,15 +11,15 @@ import (
 type SharedRepoForDBBackends struct {
 	Repos *repository.Repositories
 	// This is for cleanup func or some queries need but are not in the repo
-	DeleteSeededAgent    func(ctx context.Context, id string) error
-	CountAgentConfig     func(ctx context.Context, agentID string) int
-	DeleteSourceAgent    func(ctx context.Context, id string) error
-	UpdateUploadSession  func(ctx context.Context, id string, durableOffset int) error
-	UpdateUploadSessionExpiry  func(ctx context.Context, id string, expiryDate time.Time) error
+	DeleteSeededAgent         func(ctx context.Context, id string) error
+	CountAgentConfig          func(ctx context.Context, agentID string) int
+	DeleteSourceAgent         func(ctx context.Context, id string) error
+	UpdateUploadSession       func(ctx context.Context, id string, durableOffset int) error
+	UpdateUploadSessionExpiry func(ctx context.Context, id string, expiryDate time.Time) error
 	UpdateUploadSessionState  func(ctx context.Context, id string, state string) error
-	SetSourceMaxFileByte func(ctx context.Context, sourceID string, maxFileBytes int) error
-	CountUploadSessionState func(ctx context.Context, sourceID, relativePath string, state string) int
-	MaxObservationGenSession func(ctx context.Context, sourceID, relativePath string) int
+	SetSourceMaxFileByte      func(ctx context.Context, sourceID string, maxFileBytes int) error
+	CountUploadSessionState   func(ctx context.Context, sourceID, relativePath string, state string) int
+	MaxObservationGenSession  func(ctx context.Context, sourceID, relativePath string) int
 }
 
 // RunAll executes the full test compliance suite against a backend factory.

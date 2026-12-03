@@ -29,8 +29,6 @@ type AgentService struct {
 	now     func() time.Time
 }
 
-
-
 func NewAgentService(agents AgentRepository, cfg config.AgentConfig) *AgentService {
 	return &AgentService{agents: agents, credTTL: time.Duration(cfg.CredentialTTL), now: time.Now}
 }
