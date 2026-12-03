@@ -30,6 +30,7 @@ type Storage interface {
 	Open(sessionID string) (File, error)
 	Remove(sessionID string) error
 	Close() error
+	TotalSize() (int64, error)
 }
 
 type RecoveryStorage interface {

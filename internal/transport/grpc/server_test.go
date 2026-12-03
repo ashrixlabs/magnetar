@@ -14,6 +14,7 @@ import (
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -66,6 +67,7 @@ type uploadOpenerStub struct {
 	agent  string
 	req    ingestion.InitUploadRequest
 	result ingestion.InitUploadResult
+	 uploadChunkErr error
 	err    error
 }
 
@@ -77,6 +79,17 @@ func (s *uploadOpenerStub) OpenOrResumeUpload(
 	s.agent = req.AgentID
 	s.req = req
 	return s.result, s.err
+}
+
+func (s *uploadOpenerStub) UploadChunk(
+    ctx context.Context,
+    params ingestion.UploadChunkParams,
+) (ingestion.UploadChunkResult, error) {
+    if s.uploadChunkErr != nil {
+        return ingestion.UploadChunkResult{}, s.uploadChunkErr
+    }
+
+    return ingestion.UploadChunkResult{}, nil
 }
 
 // fakeAgentAuthenticator implements interceptors.AgentAuthenticator.
@@ -351,4 +364,118 @@ func TestGRPCServer_GracefulStop(t *testing.T) {
 	if err := testServer.server.GracefulStop(ctx); err != nil {
 		t.Fatalf("graceful stop failed: %v", err)
 	}
+}
+
+
+func TestUploadChunk_ResourceExhaustedIncludesRetryInfo(t *testing.T) {
+    retryAfter := 500 * time.Millisecond
+
+    // Configure the handler's underlying service to reject admission.
+    opener := &uploadOpenerStub{
+        uploadChunkErr: ingestion.ErrUploadBackpressure,
+    }
+
+    issued, err := agent.GenerateCredential()
+    if err != nil {
+        t.Fatalf("generate test credential: %v", err)
+    }
+
+    agentService := &fakeAgentAuthenticator{
+        agent: agent.Agent{
+            ID:                  "test-agent-id",
+            Name:                "test-agent",
+            Status:              agent.AgentStatusActive,
+            CredentialExpiresAt: time.Now().Add(30 * time.Second),
+        },
+        credentialForTest: issued.Plaintext,
+    }
+
+    listener := bufconn.Listen(bufSize)
+
+    server := grpcTransport.New(
+        slog.Default(),
+        agentService,
+        grpcTransport.NewManagementHandler(&mockManagementService{}),
+        grpcTransport.NewIngestionHandler(opener),
+    )
+
+    serveErr := make(chan error, 1)
+
+    go func() {
+        serveErr <- server.Serve(listener)
+    }()
+
+    conn, err := grpc.NewClient(
+        "passthrough:///bufnet",
+        grpc.WithContextDialer(func(
+            ctx context.Context,
+            address string,
+        ) (net.Conn, error) {
+            return listener.DialContext(ctx)
+        }),
+        grpc.WithTransportCredentials(insecure.NewCredentials()),
+    )
+    if err != nil {
+        server.Stop()
+        t.Fatalf("create gRPC client: %v", err)
+    }
+
+    defer func() {
+        _ = conn.Close()
+        server.Stop()
+
+        select {
+        case <-serveErr:
+        case <-time.After(5 * time.Second):
+            t.Error("gRPC Serve did not return after Stop")
+        }
+    }()
+
+    client := pb.NewIngestionServiceClient(conn)
+
+    ctx := authenticatedContext(context.Background(), issued.Plaintext)
+
+    _, err = client.UploadChunk(ctx, &pb.UploadChunkRequest{
+        UploadSessionId: "11111111-1111-4111-8111-111111111111",
+        Offset:    0,
+        Data:      []byte("test chunk"),
+    })
+
+    if err == nil {
+        t.Fatal("expected UploadChunk to return an error")
+    }
+
+    st := status.Convert(err)
+
+    if st.Code() != codes.ResourceExhausted {
+        t.Fatalf(
+            "expected ResourceExhausted, got %s: %v",
+            st.Code(),
+            err,
+        )
+    }
+
+    var retryInfo *errdetails.RetryInfo
+
+    for _, detail := range st.Details() {
+        info, ok := detail.(*errdetails.RetryInfo)
+        if ok {
+            retryInfo = info
+            break
+        }
+    }
+
+    if retryInfo == nil {
+        t.Fatal("expected RetryInfo in gRPC error details")
+    }
+
+    gotRetryAfter := retryInfo.RetryDelay.AsDuration()
+
+    if gotRetryAfter != retryAfter {
+        t.Fatalf(
+            "expected retry delay %s, got %s",
+            retryAfter,
+            gotRetryAfter,
+        )
+    }
 }

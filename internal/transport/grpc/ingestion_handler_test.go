@@ -15,11 +15,13 @@ import (
 )
 
 type uploadOpenerStub struct {
-	called bool
-	agent  string
-	req    ingestion.InitUploadRequest
-	result ingestion.InitUploadResult
-	err    error
+	called      bool
+	agent       string
+	req         ingestion.InitUploadRequest
+	result      ingestion.InitUploadResult
+	reqChunk    ingestion.UploadChunkParams
+	resultChunk ingestion.UploadChunkResult
+	err         error
 }
 
 func (s *uploadOpenerStub) OpenOrResumeUpload(
@@ -30,6 +32,16 @@ func (s *uploadOpenerStub) OpenOrResumeUpload(
 	s.agent = req.AgentID
 	s.req = req
 	return s.result, s.err
+}
+
+func (s *uploadOpenerStub) UploadChunk(
+	_ context.Context,
+	req ingestion.UploadChunkParams,
+) (ingestion.UploadChunkResult, error) {
+	s.called = true
+	s.agent = req.AgentID
+	s.reqChunk = req
+	return s.resultChunk, s.err
 }
 
 func TestOpenOrResumeUpload_RequiresAuthentication(t *testing.T) {

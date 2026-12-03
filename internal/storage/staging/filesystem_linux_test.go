@@ -552,6 +552,93 @@ func TestFilesystem_Close(t *testing.T) {
 	}
 }
 
+
+func TestFilesystem_TotalSize(t *testing.T) {
+	root := t.TempDir()
+
+	fs, err := NewFilesystem(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+
+	files := map[string][]byte{
+		"11111111-1111-4111-8111-111111111111": []byte("hello"),
+		"22222222-2222-4222-8222-222222222222": []byte("world!"),
+	}
+
+	for id, data := range files {
+		f, err := fs.Create(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := f.WriteAt(data, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Sync(); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	total, err := fs.TotalSize()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if total != 11 {
+		t.Fatalf("expected 11 bytes, got %d", total)
+	}
+}
+
+func TestFilesystem_TotalSize_RejectsSymlink(t *testing.T) {
+	root := t.TempDir()
+
+	fs, err := NewFilesystem(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+
+	// stagingDir := filepath.Join(root, "staging")
+	target := filepath.Join(root, "target")
+
+	if err := os.WriteFile(target, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(root, "11111111-1111-4111-8111-111111111111.part")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = fs.TotalSize()
+	if !errors.Is(err, ErrNotRegularFile) {
+		t.Fatalf("expected ErrNotRegularFile, got %v", err)
+	}
+}
+
+func TestFilesystem_TotalSize_Closed(t *testing.T) {
+	root := t.TempDir()
+
+	fs, err := NewFilesystem(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := fs.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = fs.TotalSize()
+	if !errors.Is(err, ErrClosed) {
+		t.Fatalf("expected ErrClosed, got %v", err)
+	}
+}
+
 func TestFilesystem_CloseIsIdempotent(t *testing.T) {
 	storage, _ := newTestFilesystem(t)
 
@@ -692,4 +779,62 @@ func TestFilesystem_StorageCloseConcurrentWithCreate(t *testing.T) {
 	}
 
 	wg.Wait()
+}
+
+
+
+func TestValidateSessionID(t *testing.T) {
+	tests := []struct {
+		name    string
+		id      string
+		wantErr bool
+	}{
+		{
+			name: "valid UUID",
+			id:   "11111111-1111-4111-8111-111111111111",
+		},
+		{
+			name:    "empty",
+			id:      "",
+			wantErr: true,
+		},
+		{
+			name:    "too short",
+			id:      "11111111-1111-4111-8111",
+			wantErr: true,
+		},
+		{
+			name:    "missing hyphen",
+			id:      "11111111111141118111111111111111",
+			wantErr: true,
+		},
+		{
+			name:    "uppercase",
+			id:      "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+			wantErr: true,
+		},
+		{
+			name:    "path traversal",
+			id:      "../etc/passwd",
+			wantErr: true,
+		},
+		{
+			name:    "invalid hex",
+			id:      "zzzzzzzz-zzzz-4zzz-8zzz-zzzzzzzzzzzz",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateSessionID(tt.id)
+
+			if tt.wantErr && err == nil {
+				t.Fatal("expected validation error")
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("unexpected validation error: %v", err)
+			}
+		})
+	}
 }

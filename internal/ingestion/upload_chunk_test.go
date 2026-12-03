@@ -129,6 +129,7 @@ func (s *orderingStorage) Open(string) (staging.File, error) {
 
 func (s *orderingStorage) Remove(string) error { return nil }
 func (s *orderingStorage) Close() error        { return nil }
+func (s *orderingStorage) TotalSize() (int64, error)        { return 0,nil }
 
 type orderingRepo struct {
 	recorder *orderingRecorder
@@ -274,7 +275,7 @@ func newOrderingService(
 	a, err := NewUploadAdmission(UploadAdmissionConfig{
 		MaxConcurrentUploads:  100,
 		MaxConcurrentPerAgent: 100,
-		MaxConcurrentStaging:  2,
+		MaxConcurrentStaging:  3,
 		OperationTimeout:      30 * time.Second,
 	}, nil)
 	if err != nil {
@@ -430,6 +431,7 @@ func (s *missingOrderingStorage) Open(string) (staging.File, error) {
 
 func (s *missingOrderingStorage) Remove(string) error { return nil }
 func (s *missingOrderingStorage) Close() error        { return nil }
+func (s *missingOrderingStorage) TotalSize() (int64, error)        { return 0, nil }
 
 func TestChunkService_UploadChunk_WriteFailureDoesNotAdvanceOffset(t *testing.T) {
 	writeErr := errors.New("disk write failed")

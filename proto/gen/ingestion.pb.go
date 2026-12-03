@@ -380,6 +380,7 @@ func (x *UploadChunkRequest) GetData() []byte {
 type UploadChunkResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	DurableOffset uint64                 `protobuf:"varint,1,opt,name=durable_offset,json=durableOffset,proto3" json:"durable_offset,omitempty"`
+	Duplicate     bool                   `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -419,6 +420,13 @@ func (x *UploadChunkResponse) GetDurableOffset() uint64 {
 		return x.DurableOffset
 	}
 	return 0
+}
+
+func (x *UploadChunkResponse) GetDuplicate() bool {
+	if x != nil {
+		return x.Duplicate
+	}
+	return false
 }
 
 type FinalizeUploadRequest struct {
@@ -565,9 +573,10 @@ const file_ingestion_proto_rawDesc = "" +
 	"\x12UploadChunkRequest\x12*\n" +
 	"\x11upload_session_id\x18\x01 \x01(\tR\x0fuploadSessionId\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data\"<\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"Z\n" +
 	"\x13UploadChunkResponse\x12%\n" +
-	"\x0edurable_offset\x18\x01 \x01(\x04R\rdurableOffset\"C\n" +
+	"\x0edurable_offset\x18\x01 \x01(\x04R\rdurableOffset\x12\x1c\n" +
+	"\tduplicate\x18\x02 \x01(\bR\tduplicate\"C\n" +
 	"\x15FinalizeUploadRequest\x12*\n" +
 	"\x11upload_session_id\x18\x01 \x01(\tR\x0fuploadSessionId\"\xab\x01\n" +
 	"\x16FinalizeUploadResponse\x12\x1d\n" +

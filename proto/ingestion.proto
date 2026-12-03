@@ -54,6 +54,7 @@ message UploadChunkRequest {
 
 message UploadChunkResponse {
   uint64 durable_offset = 1;
+  bool duplicate = 2;
 }
 
 message FinalizeUploadRequest {

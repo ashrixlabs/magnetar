@@ -5,6 +5,7 @@ package staging
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -274,6 +275,77 @@ func (s *Filesystem) Close() error {
 	return nil
 }
 
+
+func (s *Filesystem) TotalSize() (int64, error) {
+	if s.closed {
+		return 0, ErrClosed
+	}
+
+	// Duplicate the directory descriptor so this operation does not
+	// interfere with other operations using the original descriptor.
+	fd, err := unix.Dup(s.dirFD)
+	if err != nil {
+		return 0, fmt.Errorf("duplicate staging directory fd: %w", err)
+	}
+	defer unix.Close(fd)
+
+	file := os.NewFile(uintptr(fd), "staging")
+	if file == nil {
+		return 0, errors.New("create staging directory handle")
+	}
+
+	entries, err := file.ReadDir(-1)
+	if err != nil {
+		return 0, fmt.Errorf("read staging directory: %w", err)
+	}
+
+	var total int64
+
+	for _, entry := range entries {
+		name := entry.Name()
+
+		sessionID := strings.TrimSuffix(name, ".part")
+
+if name != sessionID+".part" {
+	return 0, fmt.Errorf("invalid staging entry %q: unexpected filename", name)
+}
+
+if err := validateSessionID(sessionID); err != nil {
+	return 0, fmt.Errorf("invalid staging entry %q: %w", name, err)
+}
+
+		var stat unix.Stat_t
+		if err := unix.Fstatat(
+			s.dirFD,
+			name,
+			&stat,
+			unix.AT_SYMLINK_NOFOLLOW,
+		); err != nil {
+			return 0, fmt.Errorf("stat staging entry %q: %w", name, err)
+		}
+
+		if stat.Mode&unix.S_IFMT != unix.S_IFREG {
+			return 0, fmt.Errorf(
+				"%w: %s",
+				ErrNotRegularFile,
+				name,
+			)
+		}
+
+		if stat.Size < 0 {
+			return 0, fmt.Errorf("negative staging file size: %s", name)
+		}
+
+		if stat.Size > math.MaxInt64-total {
+			return 0, errors.New("staging size exceeds int64 capacity")
+		}
+
+		total += stat.Size
+	}
+
+	return total, nil
+}
+
 func stagingFilename(sessionID string) (string, error) {
 	id, err := uuid.Parse(sessionID)
 	if err != nil || id.String() != sessionID {
@@ -305,4 +377,39 @@ func (f *filesystemFile) Stat() (os.FileInfo, error) {
 
 func (f *filesystemFile) Close() error {
 	return f.file.Close()
+}
+
+
+
+
+func validateSessionID(id string) error {
+	if len(id) != 36 {
+		return fmt.Errorf("%w: malformed UUID", ErrInvalidSessionID)
+	}
+
+	for i, c := range id {
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return fmt.Errorf("%w: malformed UUID", ErrInvalidSessionID)
+			}
+		default:
+			if !isHex(c) {
+				return fmt.Errorf("%w: malformed UUID", ErrInvalidSessionID)
+			}
+		}
+	}
+
+	// Require canonical lowercase representation.
+	if strings.ToLower(id) != id {
+		return fmt.Errorf("%w: UUID must be lowercase", ErrInvalidSessionID)
+	}
+
+	return nil
+}
+
+func isHex(c rune) bool {
+	return (c >= '0' && c <= '9') ||
+		(c >= 'a' && c <= 'f') ||
+		(c >= 'A' && c <= 'F')
 }

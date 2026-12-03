@@ -15,6 +15,7 @@ import (
 
 type UploadOpener interface {
 	OpenOrResumeUpload(ctx context.Context, req ingestion.InitUploadRequest) (ingestion.InitUploadResult, error)
+	UploadChunk(ctx context.Context, params ingestion.UploadChunkParams) (ingestion.UploadChunkResult, error)
 }
 
 type IngestionHandler struct {
@@ -61,15 +62,32 @@ func (h *IngestionHandler) OpenOrResumeUpload(ctx context.Context, req *pb.OpenO
 }
 
 func (h *IngestionHandler) UploadChunk(ctx context.Context, req *pb.UploadChunkRequest) (*pb.UploadChunkResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+
 	principal, err := agent.PrincipalFromContext(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "unauthenticated")
 	}
 
-	// The authenticated identity is authoritative.
-	_ = principal.AgentID
+	result, err := h.uploads.UploadChunk(
+		ctx,
+		ingestion.UploadChunkParams{
+			AgentID:   principal.AgentID,
+			SessionID: req.UploadSessionId,
+			Offset:    int64(req.Offset),
+			Data:      req.GetData(),
+		},
+	)
+	if err != nil {
+		return nil, mapUploadError(err)
+	}
 
-	return nil, status.Error(codes.Unimplemented, "not implemented")
+	return &proto.UploadChunkResponse{
+		DurableOffset: uint64(result.DurableOffset),
+		Duplicate:     result.Duplicate,
+	}, nil
 }
 
 func (h *IngestionHandler) FinalizeUpload(ctx context.Context, req *pb.FinalizeUploadRequest) (*pb.FinalizeUploadResponse, error) {

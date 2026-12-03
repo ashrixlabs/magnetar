@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"errors"
+	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"google.golang.org/grpc/codes"
@@ -34,7 +35,23 @@ func mapUploadError(err error) error {
 
 	case errors.Is(err, ingestion.ErrContentObjectSizeConflict):
 		return status.Error(codes.DataLoss, "stored content metadata is inconsistent")
+	case errors.Is(err, ingestion.ErrUploadBackpressure):
+		return resourceExhaustedWithRetry(
+			"upload capacity temporarily exhausted",
+			DefaultUploadRetryAfter,
+		)
 
+	case errors.Is(err, ingestion.ErrUploadSessionBusy):
+		return resourceExhaustedWithRetry(
+			"upload session is busy",
+			DefaultUploadRetryAfter,
+		)
+
+	case errors.Is(err, ingestion.ErrStagingQuotaExceeded):
+		return resourceExhaustedWithRetry(
+			"staging capacity temporarily exhausted",
+			5*time.Second,
+		)
 	default:
 		return status.Error(codes.Internal, "internal server error")
 	}

@@ -80,6 +80,11 @@ type UploadSessionRepository interface {
 	InitUpload(ctx context.Context, req ingestion.InitUploadRequest, now time.Time, sessionTTL time.Duration) (ingestion.InitUploadResult, error)
 	GetForUpload(ctx context.Context, params ingestion.GetUploadSessionParams) (ingestion.UploadSession, error)
 	AdvanceOffset(ctx context.Context, params ingestion.AdvanceUploadOffsetParams, now time.Time) error
+	ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error)
+
+	// ResetOffsetForRecovery resets durable_offset to zero only if the
+	// session is still UPLOADING and its offset still equals expectedOffset.
+	ResetOffsetForRecovery(ctx context.Context, sessionID string, expectedOffset int64, now time.Time) error
 }
 
 // ContentObjectRepository defines lookup operations for deduplicated content objects.

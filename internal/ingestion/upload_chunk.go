@@ -7,49 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
-type IngestionService struct {
-	repo          UploadRepository
-	sessionTTL    time.Duration
-	staging       staging.Storage
-	maxChunkBytes int
-	admission     *UploadAdmission
-	quota         *StagingQuota
-	now           func() time.Time
-}
-
-func NewIngestionService(
-	repo UploadRepository,
-	admission *UploadAdmission,
-	sessionTTL time.Duration,
-	quota *StagingQuota,
-	storage staging.Storage,
-	maxChunkBytes int,
-) (*IngestionService, error) {
-	if repo == nil {
-		return nil, errors.New("upload transfer repository is required")
-	}
-	if storage == nil {
-		return nil, errors.New("staging storage is required")
-	}
-	if maxChunkBytes <= 0 {
-		return nil, errors.New("maximum chunk size must be positive")
-	}
-
-	return &IngestionService{
-		repo:          repo,
-		staging:       storage,
-		maxChunkBytes: maxChunkBytes,
-		sessionTTL:    sessionTTL,
-		now:           time.Now,
-		admission:     admission,
-		quota:         quota,
-	}, nil
-}
 
 // UploadChunk accepts one sequential chunk for an upload session.
 //
