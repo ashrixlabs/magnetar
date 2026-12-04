@@ -2,7 +2,6 @@ package s3
 
 import (
 	"encoding/hex"
-	"strings"
 	"testing"
 )
 
@@ -43,30 +42,4 @@ func TestObjectKeyRejectsInvalidDigest(t *testing.T) {
 	}
 }
 
-func TestObjectKeyFromHex(t *testing.T) {
-	digest := strings.Repeat("AB", 32)
 
-	key, err := ObjectKeyFromHex(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if strings.Contains(key, "AB") {
-		t.Fatalf("expected normalized lowercase key, got %s", key)
-	}
-}
-
-func TestObjectKeyFromHexRejectsInvalidInput(t *testing.T) {
-	tests := []string{
-		"",
-		"abc",
-		strings.Repeat("z", 64),
-		strings.Repeat("a", 63),
-	}
-
-	for _, digest := range tests {
-		if _, err := ObjectKeyFromHex(digest); err == nil {
-			t.Fatalf("expected error for digest %q", digest)
-		}
-	}
-}

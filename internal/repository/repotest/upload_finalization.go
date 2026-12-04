@@ -15,7 +15,7 @@ func runUploadFinalizationSuite(t *testing.T, sharedDBRepo func(t *testing.T) *S
 	t.Run("MarkStaged", func(t *testing.T) {
 		h := sharedDBRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 		if err := h.sharedUpdateOffset(ctx, session.ID, int(session.ExpectedSize)); err != nil {
 			t.Fatal(err)
@@ -40,7 +40,7 @@ func runUploadFinalizationSuite(t *testing.T, sharedDBRepo func(t *testing.T) *S
 	t.Run("MarkRejected", func(t *testing.T) {
 		h := sharedDBRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 		if err := h.sharedUpdateOffset(ctx, session.ID, int(session.ExpectedSize)); err != nil {
 			t.Fatal(err)
@@ -61,7 +61,7 @@ func runUploadFinalizationSuite(t *testing.T, sharedDBRepo func(t *testing.T) *S
 	t.Run("RejectIncomplete", func(t *testing.T) {
 		h := sharedDBRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 		err := h.Repos.UploadSessions.MarkStaged(ctx, ingestion.MarkUploadStagedParams{AgentID: f.agentID, SessionID: session.ID, ExpectedSHA256: session.ExpectedSHA256}, time.Now())
 		if !errors.Is(err, ingestion.ErrUploadIncomplete) {
@@ -72,7 +72,7 @@ func runUploadFinalizationSuite(t *testing.T, sharedDBRepo func(t *testing.T) *S
 	t.Run("RejectExpired", func(t *testing.T) {
 		h := sharedDBRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 		if err := h.sharedUpdateOffset(ctx, session.ID, int(session.ExpectedSize)); err != nil {
 			t.Fatal(err)
@@ -93,7 +93,7 @@ func runUploadFinalizationSuite(t *testing.T, sharedDBRepo func(t *testing.T) *S
 	t.Run("RejectWrongAgent", func(t *testing.T) {
 		h := sharedDBRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 		err := h.Repos.UploadSessions.MarkStaged(ctx, ingestion.MarkUploadStagedParams{AgentID: uuid.NewString(), SessionID: session.ID, ExpectedSHA256: session.ExpectedSHA256}, time.Now())
 		if !errors.Is(err, ingestion.ErrUploadSessionNotFound) {
@@ -104,7 +104,7 @@ func runUploadFinalizationSuite(t *testing.T, sharedDBRepo func(t *testing.T) *S
 	t.Run("RejectDigestMismatch", func(t *testing.T) {
 		h := sharedDBRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 		wrong := append([]byte(nil), session.ExpectedSHA256...)
 		wrong[0] ^= 0xff

@@ -11,6 +11,21 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
+type UploadChunkParams struct {
+	AgentID   string
+	SessionID string
+	Offset    int64
+	Data      []byte
+}
+
+type UploadChunkResult struct {
+	// DurableOffset is the authoritative offset committed in PostgreSQL.
+	DurableOffset int64
+
+	// Duplicate indicates that this exact chunk had already been accepted.
+	Duplicate bool
+}
+
 // UploadChunk accepts one sequential chunk for an upload session.
 //
 // Ordering is intentional:

@@ -25,7 +25,7 @@ func newUploadRecoveryFixture(t *testing.T, shared *SharedRepoForDBBackends) *up
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	fixture := newUploadTestFixture(t, ctx, shared.Repos)
+	fixture := newUploadTestFixture(t, ctx, shared)
 	return &uploadRecoveryFixture{
 		shared:   shared,
 		agentID:  fixture.agentID,

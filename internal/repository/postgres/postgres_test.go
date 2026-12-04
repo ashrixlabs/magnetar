@@ -89,6 +89,67 @@ func TestPostgresRepositories_Compliance(t *testing.T) {
 				)
 				return err
 			},
+			DeleteUploadSession: func(ctx context.Context, sessionID string) error {
+				tx, err := db.Begin(ctx)
+				if err != nil {
+					return err
+				}
+				defer func() {
+					_ = tx.Rollback(ctx)
+				}()
+
+				if _, err := tx.Exec(ctx, `DELETE FROM ingested_versions WHERE session_id = $1`, sessionID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `
+					DELETE FROM content_objects
+					WHERE content_sha256 = (
+						SELECT expected_sha256 FROM upload_sessions WHERE id = $1
+					)
+					AND NOT EXISTS (
+						SELECT 1 FROM ingested_versions
+						WHERE content_sha256 = content_objects.content_sha256
+					)
+				`, sessionID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `DELETE FROM upload_sessions WHERE id = $1`, sessionID); err != nil {
+					return err
+				}
+				return tx.Commit(ctx)
+			},
+			DeleteUploadTestAgentData: func(ctx context.Context, agentID string) error {
+				tx, err := db.Begin(ctx)
+				if err != nil {
+					return err
+				}
+				defer func() {
+					_ = tx.Rollback(ctx)
+				}()
+
+				for _, query := range []string{
+					`DELETE FROM ingested_versions
+					 WHERE session_id IN (
+						SELECT id FROM upload_sessions WHERE agent_id = $1
+					 )`,
+					`DELETE FROM content_objects
+					 WHERE content_sha256 IN (
+						SELECT expected_sha256 FROM upload_sessions WHERE agent_id = $1
+					 )
+					 AND NOT EXISTS (
+						SELECT 1 FROM ingested_versions
+						WHERE content_sha256 = content_objects.content_sha256
+					 )`,
+					`DELETE FROM upload_sessions WHERE agent_id = $1`,
+					`DELETE FROM sources WHERE agent_id = $1`,
+					`DELETE FROM agents WHERE id = $1`,
+				} {
+					if _, err := tx.Exec(ctx, query, agentID); err != nil {
+						return err
+					}
+				}
+				return tx.Commit(ctx)
+			},
 
 			UpdateUploadSession: func(ctx context.Context, sessionID string, durableOffset int) error {
 				_, err := db.Exec(ctx, `

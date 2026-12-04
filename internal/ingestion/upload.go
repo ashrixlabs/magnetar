@@ -44,6 +44,9 @@ var (
 
 	ErrFinalizerClosed          = errors.New("finalization worker is closed")
 	ErrFinalizationBackpressure = errors.New("finalization queue is full")
+
+	ErrSessionNotStaged = errors.New("upload session is not staged")
+	ErrPromotionConflict = errors.New("promotion conflicts with existing version")
 )
 
 type InitUploadRequest struct {
@@ -114,20 +117,9 @@ type UploadRepository interface {
 	MarkRejected(ctx context.Context, params MarkUploadStagedParams, now time.Time) error
 }
 
-type UploadChunkParams struct {
-	AgentID   string
-	SessionID string
-	Offset    int64
-	Data      []byte
-}
 
-type UploadChunkResult struct {
-	// DurableOffset is the authoritative offset committed in PostgreSQL.
-	DurableOffset int64
 
-	// Duplicate indicates that this exact chunk had already been accepted.
-	Duplicate bool
-}
+
 
 type IngestedVersion struct {
 	ID                    string
@@ -141,26 +133,9 @@ type IngestedVersion struct {
 	CommittedAt           time.Time
 }
 
-type CommitVersionParams struct {
-	ID                    string
-	SourceID              string
-	RelativePath          string
-	ObservationGeneration int64
-	ContentSHA256         []byte
-	SizeBytes             int64
-	ObjectKey             string
-}
 
 type IngestedVersionRepository interface {
 	Commit(ctx context.Context, params CommitVersionParams) error
 	GetLatest(ctx context.Context, sourceID, relativePath string) (IngestedVersion, error)
 	ListByPath(ctx context.Context, sourceID, relativePath string, limit int) ([]IngestedVersion, error)
-}
-
-// MarkUploadStagedParams identifies the authenticated session and the digest
-// that was independently calculated from the complete staging file.
-type MarkUploadStagedParams struct {
-	AgentID        string
-	SessionID      string
-	ExpectedSHA256 []byte
 }

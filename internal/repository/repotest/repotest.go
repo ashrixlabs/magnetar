@@ -12,6 +12,8 @@ type SharedRepoForDBBackends struct {
 	Repos *repository.Repositories
 	// This is for cleanup func or some queries need but are not in the repo
 	DeleteSeededAgent         func(ctx context.Context, id string) error
+	DeleteUploadTestAgentData func(ctx context.Context, agentID string) error
+	DeleteUploadSession       func(ctx context.Context, id string) error
 	CountAgentConfig          func(ctx context.Context, agentID string) int
 	DeleteSourceAgent         func(ctx context.Context, id string) error
 	UpdateUploadSession       func(ctx context.Context, id string, durableOffset int) error
@@ -55,5 +57,9 @@ func RunAllTest(t *testing.T, sharedDBRepo func(t *testing.T) *SharedRepoForDBBa
 
 	t.Run("UploadFinalization", func(t *testing.T) {
 		runUploadFinalizationSuite(t, sharedDBRepo)
+	})
+
+	t.Run("IngestedVersions", func(t *testing.T) {
+		runIngestedVersionSuite(t, sharedDBRepo)
 	})
 }

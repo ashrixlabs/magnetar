@@ -40,7 +40,7 @@ export function MagnetarVortexBanner({
       )}
     >
       <img
-        src={`${BASE_URL}images/magnetar-vortex.png`}
+        src={`${BASE_URL}images/magnetar-orbit.png`}
         alt={alt}
         className='h-auto max-h-40 w-full object-contain'
       />

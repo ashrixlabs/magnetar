@@ -5,8 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	// "github.com/ashrixlabs/magnetar/internal/storage"
@@ -69,7 +74,7 @@ func TestStoreIntegration(t *testing.T) {
 
 	info, err := store.Put(ctx, key, bytes.NewReader(body), PutOptions{
 		Size:   int64(len(body)),
-		SHA256: digestHex,
+		SHA256: digest[:],
 	})
 	if err != nil {
 		t.Fatalf("put object: %v", err)
@@ -117,4 +122,213 @@ func TestStoreIntegration(t *testing.T) {
 	}
 
 	t.Log("S3 object storage integration test passed")
+}
+
+func TestStoreVerify(t *testing.T) {
+	body := []byte("verified remote object")
+	digest := sha256.Sum256(body)
+	wrongDigest := sha256.Sum256([]byte("different object"))
+
+	tests := []struct {
+		name         string
+		headStatus   int
+		getStatus    int
+		getBody      []byte
+		expectedHash []byte
+		expectedSize int64
+		wantExists   bool
+		wantErr      string
+		wantGetCalls int32
+	}{
+		{
+			name:         "valid object",
+			headStatus:   http.StatusOK,
+			getStatus:    http.StatusOK,
+			expectedHash: digest[:],
+			expectedSize: int64(len(body)),
+			wantExists:   true,
+			wantGetCalls: 1,
+		},
+		{
+			name:         "missing object",
+			headStatus:   http.StatusNotFound,
+			expectedHash: digest[:],
+			expectedSize: int64(len(body)),
+		},
+		{
+			name:         "wrong size",
+			headStatus:   http.StatusOK,
+			expectedHash: digest[:],
+			expectedSize: int64(len(body) + 1),
+			wantErr:      "has size",
+		},
+		{
+			name:         "wrong digest",
+			headStatus:   http.StatusOK,
+			getStatus:    http.StatusOK,
+			expectedHash: wrongDigest[:],
+			expectedSize: int64(len(body)),
+			wantErr:      "SHA-256 does not match",
+			wantGetCalls: 1,
+		},
+		{
+			name:         "truncated download",
+			headStatus:   http.StatusOK,
+			getStatus:    http.StatusOK,
+			getBody:      body[:len(body)-1],
+			expectedHash: digest[:],
+			expectedSize: int64(len(body)),
+			wantErr:      "returned",
+			wantGetCalls: 1,
+		},
+		{
+			name:         "head error",
+			headStatus:   http.StatusInternalServerError,
+			expectedHash: digest[:],
+			expectedSize: int64(len(body)),
+			wantErr:      "head object",
+		},
+		{
+			name:         "get error",
+			headStatus:   http.StatusOK,
+			getStatus:    http.StatusBadRequest,
+			expectedHash: digest[:],
+			expectedSize: int64(len(body)),
+			wantErr:      "get object",
+			wantGetCalls: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var getCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodHead:
+					if tt.headStatus != http.StatusOK {
+						w.WriteHeader(tt.headStatus)
+						return
+					}
+					w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+					w.Header().Set("ETag", `"test-etag"`)
+					w.WriteHeader(http.StatusOK)
+				case http.MethodGet:
+					getCalls.Add(1)
+					if tt.getStatus != http.StatusOK {
+						w.WriteHeader(tt.getStatus)
+						return
+					}
+					responseBody := tt.getBody
+					if responseBody == nil {
+						responseBody = body
+					}
+					w.Header().Set("Content-Length", fmt.Sprint(len(responseBody)))
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write(responseBody)
+				default:
+					http.Error(w, "unexpected method", http.StatusMethodNotAllowed)
+				}
+			}))
+			defer server.Close()
+
+			client, err := NewClient(context.Background(), Config{
+				Endpoint:             server.URL,
+				Bucket:               "test-bucket",
+				Region:               "us-east-1",
+				AccessKeyID:          "test-access",
+				SecretAccessKey:      "test-secret",
+				UsePathStyle:         true,
+				MultipartPartSize:    5 * 1024 * 1024,
+				MultipartConcurrency: 1,
+			})
+			if err != nil {
+				t.Fatalf("create S3 client: %v", err)
+			}
+			store, err := NewStore(client)
+			if err != nil {
+				t.Fatalf("create store: %v", err)
+			}
+
+			exists, err := store.Verify(
+				context.Background(),
+				"objects/test-key",
+				tt.expectedHash,
+				tt.expectedSize,
+			)
+
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Verify returned error: %v", err)
+				}
+				if exists != tt.wantExists {
+					t.Fatalf("Verify exists = %t, want %t", exists, tt.wantExists)
+				}
+			} else {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("Verify error = %v, want it to contain %q", err, tt.wantErr)
+				}
+				if exists {
+					t.Fatal("Verify returned exists=true for an invalid object")
+				}
+			}
+
+			if got := getCalls.Load(); got != tt.wantGetCalls {
+				t.Fatalf("GetObject calls = %d, want %d", got, tt.wantGetCalls)
+			}
+		})
+	}
+}
+
+func TestStoreVerifyRejectsInvalidInput(t *testing.T) {
+	store := &Store{}
+	validHash := make([]byte, sha256.Size)
+
+	tests := []struct {
+		name    string
+		ctx     context.Context
+		key     string
+		hash    []byte
+		size    int64
+		wantErr string
+	}{
+		{
+			name:    "nil context",
+			key:     "objects/key",
+			hash:    validHash,
+			size:    1,
+			wantErr: "context cannot be nil",
+		},
+		{
+			name:    "empty key",
+			ctx:     context.Background(),
+			hash:    validHash,
+			size:    1,
+			wantErr: "object key is required",
+		},
+		{
+			name:    "negative size",
+			ctx:     context.Background(),
+			key:     "objects/key",
+			hash:    validHash,
+			size:    -1,
+			wantErr: "object size cannot be negative",
+		},
+		{
+			name:    "invalid digest",
+			ctx:     context.Background(),
+			key:     "objects/key",
+			hash:    []byte{1, 2, 3},
+			size:    1,
+			wantErr: "invalid SHA-256",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := store.Verify(tt.ctx, tt.key, tt.hash, tt.size)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Verify error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
 }

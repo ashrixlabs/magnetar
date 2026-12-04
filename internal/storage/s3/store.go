@@ -2,6 +2,7 @@ package s3
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -24,7 +25,7 @@ type ObjectInfo struct {
 
 type PutOptions struct {
 	Size   int64
-	SHA256 string
+	SHA256 []byte
 }
 
 var ErrObjectNotFound = errors.New("object not found")
@@ -59,15 +60,9 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts PutOpt
 		return ObjectInfo{}, errors.New("object size cannot be negative")
 	}
 
-	if len(opts.SHA256) != 64 {
+	if len(opts.SHA256) != 32 {
 		return ObjectInfo{}, errors.New("SHA-256 must be a 64-character hexadecimal digest")
 	}
-
-	if _, err := hex.DecodeString(opts.SHA256); err != nil {
-		return ObjectInfo{}, errors.New("invalid SHA-256 digest")
-	}
-
-	digest := strings.ToLower(opts.SHA256)
 
 	uploader := manager.NewUploader(s.client.API, func(u *manager.Uploader) {
 		u.PartSize = s.client.Config.MultipartPartSize
@@ -82,9 +77,10 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts PutOpt
 		Body:          body,
 		ContentLength: &size,
 		Metadata: map[string]string{
-			"sha256": digest,
+			"sha256": hex.EncodeToString(opts.SHA256[:]),
 		},
 	})
+
 	if err != nil {
 		return ObjectInfo{}, fmt.Errorf("upload object %q: %w", key, err)
 	}
@@ -94,14 +90,14 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts PutOpt
 		return ObjectInfo{}, fmt.Errorf("verify uploaded object %q: %w", key, err)
 	}
 
-	if info.Size != opts.Size || info.SHA256 != digest {
-		return ObjectInfo{}, fmt.Errorf(
-			"uploaded object verification failed: expected size=%d sha256=%s, got size=%d sha256=%s",
-			opts.Size,
-			digest,
-			info.Size,
-			info.SHA256,
-		)
+	exists, err := s.Verify(ctx, key, opts.SHA256, size)
+
+	if err != nil {
+		return ObjectInfo{}, fmt.Errorf("verify uploaded object %q: %w", key, err)
+	}
+
+	if !exists {
+		return ObjectInfo{}, fmt.Errorf("uploaded object %q is missing", key)
 	}
 
 	return info, nil
@@ -180,6 +176,71 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+func (s *Store) Verify(ctx context.Context, objectKey string, expectedSHA256 []byte, expectedSize int64) (exists bool, err error) {
+	if ctx == nil {
+		return false, errors.New("context cannot be nil")
+	}
+	if objectKey == "" {
+		return false, errors.New("object key is required")
+	}
+	if expectedSize < 0 {
+		return false, errors.New("object size cannot be negative")
+	}
+	if len(expectedSHA256) != sha256.Size {
+		return false, fmt.Errorf("verify object: invalid SHA-256")
+	}
+
+	info, err := s.Head(ctx, objectKey)
+	if err != nil {
+		if errors.Is(err, ErrObjectNotFound) {
+			return false, nil
+		}
+		return false, fmt.Errorf("head object %q: %w", objectKey, err)
+	}
+
+	if info.Size != expectedSize {
+		return false, fmt.Errorf(
+			"object %q has size %d; expected %d",
+			objectKey,
+			info.Size,
+			expectedSize,
+		)
+	}
+
+	body, err := s.Get(ctx, objectKey)
+	if err != nil {
+		return false, fmt.Errorf("get object %q for verification: %w", objectKey, err)
+	}
+	defer body.Close()
+
+	hash := sha256.New()
+
+	n, err := io.Copy(hash, body)
+	if err != nil {
+		return false, fmt.Errorf("hash remote object %q: %w", objectKey, err)
+	}
+
+	if n != expectedSize {
+		return false, fmt.Errorf(
+			"object %q returned %d bytes; expected %d",
+			objectKey,
+			n,
+			expectedSize,
+		)
+	}
+
+	actual := hash.Sum(nil)
+
+	if !equalBytes(actual, expectedSHA256) {
+		return false, fmt.Errorf(
+			"object %q content SHA-256 does not match",
+			objectKey,
+		)
+	}
+
+	return true, nil
+}
+
 func isNotFound(err error) bool {
 	var apiErr interface {
 		ErrorCode() string
@@ -190,4 +251,18 @@ func isNotFound(err error) bool {
 	}
 
 	return false
+}
+
+func equalBytes(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+
+	return true
 }

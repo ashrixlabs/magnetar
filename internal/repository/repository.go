@@ -89,6 +89,8 @@ type UploadSessionRepository interface {
 	// ResetOffsetForRecovery resets durable_offset to zero only if the
 	// session is still UPLOADING and its offset still equals expectedOffset.
 	ResetOffsetForRecovery(ctx context.Context, sessionID string, expectedOffset int64, now time.Time) error
+
+	ListStaged(ctx context.Context,limit int) ([]ingestion.UploadSession, error)
 }
 
 // ContentObjectRepository defines lookup operations for deduplicated content objects.

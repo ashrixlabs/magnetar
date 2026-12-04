@@ -21,8 +21,17 @@ type uploadTestFixture struct {
 	sourceID string
 }
 
-func newUploadTestFixture(t *testing.T, ctx context.Context, repos *repository.Repositories) *uploadTestFixture {
+func newUploadTestFixture(
+	t *testing.T,
+	ctx context.Context,
+	h *SharedRepoForDBBackends,
+) *uploadTestFixture {
 	t.Helper()
+
+	if h.DeleteUploadTestAgentData == nil {
+		t.Fatal("test harness does not provide DeleteUploadTestAgentData")
+	}
+	repos := h.Repos
 
 	agentID := uuid.New().String()
 	var verifier [32]byte
@@ -39,6 +48,14 @@ func newUploadTestFixture(t *testing.T, ctx context.Context, repos *repository.R
 		t.Fatalf("create test agent: %v", err)
 	}
 
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := h.DeleteUploadTestAgentData(cleanupCtx, agentID); err != nil {
+			t.Errorf("delete upload test data: %v", err)
+		}
+	})
+
 	sourceID := uuid.New().String()
 
 	err = repos.Sources.Create(ctx, repository.CreateSourceParams{
@@ -52,11 +69,6 @@ func newUploadTestFixture(t *testing.T, ctx context.Context, repos *repository.R
 	if err != nil {
 		t.Fatalf("create test source: %v", err)
 	}
-
-	t.Cleanup(func() {
-		// The database helper owns the connection pool lifecycle.
-		// Test rows are isolated by their generated agent/source IDs.
-	})
 
 	return &uploadTestFixture{
 		agentID:  agentID,
@@ -118,7 +130,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 		h := sharedRepo(t)
 		ctx := context.Background()
 
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 
 		now := time.Now().UTC()
 
@@ -173,7 +185,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 		h := sharedRepo(t)
 		ctx := context.Background()
 
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 
 		now := time.Now().UTC()
 
@@ -221,7 +233,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadRepo_InitUpload_SameGenerationDifferentMetadataConflicts", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 
 		now := time.Now().UTC()
 
@@ -281,7 +293,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadRepo_InitUpload_RejectsStaleGeneration", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 
 		now := time.Now().UTC()
 
@@ -310,7 +322,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadRepo_InitUpload_AllowsGenerationGap", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 
 		now := time.Now().UTC()
 
@@ -357,7 +369,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadRepo_InitUpload_NewGenerationSameContentPreservesOffset", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 
 		now := time.Now().UTC()
 		req1 := uploadTestRequest(f.agentID, f.sourceID, 1, "same file bytes")
@@ -417,7 +429,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadRepo_InitUpload_ExpiredSessionIsNotResumed", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 
 		now := time.Now().UTC()
 		req := uploadTestRequest(f.agentID, f.sourceID, 1, "content")
@@ -452,7 +464,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadRepo_InitUpload_RejectsDisabledSource", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		err := h.Repos.Sources.ToggleEnabled(ctx, f.sourceID, false)
 
 		if err != nil {
@@ -473,7 +485,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadRepo_InitUpload_RejectsUnknownOrForeignSource", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		var verifier [32]byte
 		if _, err := rand.Read(verifier[:]); err != nil {
 			t.Fatalf("generate verifier: %v", err)
@@ -501,7 +513,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadRepo_InitUpload_RejectsFileAboveSourceLimit", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 
 		err := h.SetSourceMaxFileByte(ctx, f.sourceID, 10)
 		if err != nil {
@@ -523,7 +535,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadRepo_InitUpload_ConcurrentExactRetriesCreateOneSession", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		now := time.Now().UTC()
 
 		req := uploadTestRequest(f.agentID, f.sourceID, 1, "concurrent content")
@@ -578,7 +590,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadRepo_InitUpload_ConcurrentGenerationsDoNotCreateMultipleActiveSessions", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 
 		now := time.Now().UTC()
 
@@ -631,7 +643,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadSessionRepo_GetForUpload", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 
 		session := createUploadTestSession(t, h.Repos, f)
 		got, err := h.Repos.UploadSessions.GetForUpload(
@@ -665,7 +677,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadSessionRepo_GetForUpload_RejectsOtherAgent", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 		_, err := h.Repos.UploadSessions.GetForUpload(
 			context.Background(),
@@ -683,7 +695,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadSessionRepo_AdvanceOffset", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 
 		now := time.Now().UTC()
@@ -721,7 +733,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadSessionRepo_AdvanceOffset_RejectsStaleCAS", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 
 		now := time.Now().UTC()
@@ -764,7 +776,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadSessionRepo_AdvanceOffset_ConcurrentCAS", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 		const workers = 2
 
@@ -836,7 +848,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadSessionRepo_AdvanceOffset_RejectsInvalidOffset", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 		tests := []struct {
 			name     string
@@ -888,7 +900,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadSessionRepo_AdvanceOffset_RejectsExpiredSession", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 
 		expiredAt := time.Now().UTC().Add(-time.Minute)
@@ -930,7 +942,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 	t.Run("UploadSessionRepo_AdvanceOffset_RejectsNonUploadingSession", func(t *testing.T) {
 		h := sharedRepo(t)
 		ctx := context.Background()
-		f := newUploadTestFixture(t, ctx, h.Repos)
+		f := newUploadTestFixture(t, ctx, h)
 		session := createUploadTestSession(t, h.Repos, f)
 
 		err := h.UpdateUploadSessionState(ctx, session.ID, "STAGED")

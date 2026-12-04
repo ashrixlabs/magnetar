@@ -115,6 +115,7 @@ CREATE TABLE ingested_versions (
     source_ctime_ns BIGINT NOT NULL,
     size_bytes BIGINT NOT NULL CHECK (size_bytes >= 0),
     committed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT ingested_versions_source_path_generation_unique
         UNIQUE (source_id, relative_path, observation_generation)

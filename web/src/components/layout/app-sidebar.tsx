@@ -4,7 +4,7 @@ import { useLayout } from '@/context/layout-provider'
 import { type TranslationKey } from '@/lib/i18n'
 import {
   MagnetarOrbitLogo,
-  MagnetarVortexBanner,
+  // MagnetarVortexBanner,
 } from '@/components/magnetar/logo'
 import {
   Sidebar,
@@ -44,13 +44,13 @@ export function AppSidebar() {
 
   return (
     <Sidebar collapsible={collapsible} variant={variant}>
-      <SidebarHeader className='px-3 pt-4 pb-2'>
+      <SidebarHeader className='px-3 pt-2 pb-2 border-b-2 mb-2'>
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
               size='lg'
               asChild
-              className='h-auto px-2 py-1.5 hover:bg-transparent active:bg-transparent'
+              className='h-auto px-2 py-1.5 mb-1 hover:bg-transparent active:bg-transparent'
             >
               <Link
                 to='/'
@@ -58,10 +58,10 @@ export function AppSidebar() {
                 className='flex items-center gap-3 text-lg font-bold tracking-tight text-foreground'
               >
                 <MagnetarOrbitLogo
-                  className='size-11 group-data-[collapsible=icon]:size-8'
+                  className='size-14 group-data-[collapsible=icon]:size-8'
                   alt={t('appName')}
                 />
-                <span className='truncate group-data-[collapsible=icon]:hidden'>
+                <span className='truncate text-lg uppercase group-data-[collapsible=icon]:hidden'>
                   {t('appName')}
                 </span>
               </Link>
@@ -75,10 +75,10 @@ export function AppSidebar() {
         ))}
       </SidebarContent>
       <SidebarFooter className='space-y-3 px-4 py-4'>
-        <MagnetarVortexBanner className='px-3 py-2.5 group-data-[collapsible=icon]:hidden' />
+        {/* <MagnetarVortexBanner className='px-3 py-2.5 group-data-[collapsible=icon]:hidden' />
         <p className='text-xs text-muted-foreground group-data-[collapsible=icon]:hidden'>
           {t('sidebarFooter')}
-        </p>
+        </p> */}
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

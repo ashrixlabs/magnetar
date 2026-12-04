@@ -12,6 +12,15 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
+// MarkUploadStagedParams identifies the authenticated session and the digest
+// that was independently calculated from the complete staging file.
+type MarkUploadStagedParams struct {
+	AgentID        string
+	SessionID      string
+	ExpectedSHA256 []byte
+}
+
+
 // Finalizer verifies complete staged files using a configurable worker pool.
 //
 // Jobs are owned by the Finalizer, not by the requesting RPC. Multiple
