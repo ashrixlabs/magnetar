@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/validation"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
@@ -16,21 +17,27 @@ type IngestionService struct {
 	sessionTTL    time.Duration
 	staging       staging.Storage
 	maxChunkBytes int
-	admission     *UploadAdmission
-	quota         *StagingQuota
+	admission     *backpressure.UploadAdmission
+	quota         *backpressure.StagingQuota
 	now           func() time.Time
 }
 
 func NewIngestionService(
 	repo UploadRepository,
-	admission *UploadAdmission,
+	admission *backpressure.UploadAdmission,
 	sessionTTL time.Duration,
-	quota *StagingQuota,
+	quota *backpressure.StagingQuota,
 	storage staging.Storage,
 	maxChunkBytes int,
 ) (*IngestionService, error) {
 	if repo == nil {
 		return nil, errors.New("upload transfer repository is required")
+	}
+	if admission == nil {
+		return nil, errors.New("backpressure admission is required")
+	}
+	if quota == nil {
+		return nil, errors.New("staging quota is required")
 	}
 	if storage == nil {
 		return nil, errors.New("staging storage is required")
@@ -38,6 +45,11 @@ func NewIngestionService(
 	if maxChunkBytes <= 0 {
 		return nil, errors.New("maximum chunk size must be positive")
 	}
+
+	if sessionTTL <= 0 {
+		return nil, fmt.Errorf("upload session TTL must be positive")
+	}
+
 
 	return &IngestionService{
 		repo:          repo,
@@ -60,14 +72,6 @@ func (s *IngestionService) OpenOrResumeUpload(ctx context.Context, req InitUploa
 		req.ExpectedSize, req.ExpectedSHA256,
 	); err != nil {
 		return InitUploadResult{}, err
-	}
-
-	if s.repo == nil {
-		return InitUploadResult{}, fmt.Errorf("upload repository is not configured")
-	}
-
-	if s.sessionTTL <= 0 {
-		return InitUploadResult{}, fmt.Errorf("upload session TTL must be positive")
 	}
 
 	now := s.now()

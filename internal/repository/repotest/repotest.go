@@ -52,4 +52,8 @@ func RunAllTest(t *testing.T, sharedDBRepo func(t *testing.T) *SharedRepoForDBBa
 	t.Run("UploadSessionRecovery", func(t *testing.T) {
 		runUploadSessionRecoverySuite(t, sharedDBRepo)
 	})
+
+	t.Run("UploadFinalization", func(t *testing.T) {
+		runUploadFinalizationSuite(t, sharedDBRepo)
+	})
 }

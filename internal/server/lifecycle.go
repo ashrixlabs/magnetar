@@ -124,6 +124,15 @@ func (s *Server) shutdown(cancel context.CancelFunc, wasStarted bool) {
 		}
 	}
 
+	if s.finalizer != nil {
+		s.finalizer.Close()
+	}
+	if s.stagingStorage != nil {
+		if err := s.stagingStorage.Close(); err != nil {
+			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("close staging storage: %w", err))
+		}
+	}
+
 	if s.closeDB != nil {
 		if err := s.closeDB(); err != nil {
 			shutdownErr = errors.Join(

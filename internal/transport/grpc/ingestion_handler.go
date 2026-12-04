@@ -58,7 +58,7 @@ func (h *IngestionHandler) OpenOrResumeUpload(ctx context.Context, req *pb.OpenO
 		return nil, mapUploadError(err)
 	}
 
-	return uploadResultToProto(result), status.Error(codes.Unimplemented, "not implemented")
+	return uploadResultToProto(result), nil
 }
 
 func (h *IngestionHandler) UploadChunk(ctx context.Context, req *pb.UploadChunkRequest) (*pb.UploadChunkResponse, error) {

@@ -55,6 +55,13 @@ func (s *uploadRepoStub) GetForUpload(ctx context.Context, params GetUploadSessi
 func (s *uploadRepoStub) AdvanceOffset(ctx context.Context, params AdvanceUploadOffsetParams, now time.Time) error {
 	return nil
 }
+func (s *uploadRepoStub) MarkStaged(ctx context.Context, params MarkUploadStagedParams, now time.Time) error {
+	return nil
+}
+func (s *uploadRepoStub) MarkRejected(ctx context.Context, params MarkUploadStagedParams, now time.Time) error {
+	return nil
+}
+
 
 func TestUploadService_OpenOrResumeUpload(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
@@ -162,7 +169,7 @@ func TestUploadService_RejectsMissingAgent(t *testing.T) {
 
 func TestUploadService_RejectsInvalidSessionTTL(t *testing.T) {
 	repo := &uploadRepoStub{}
-	svc, err := NewIngestionService(
+	_, err := NewIngestionService(
 		repo,
 		&backpressure.UploadAdmission{},
 		0,
@@ -171,17 +178,11 @@ func TestUploadService_RejectsInvalidSessionTTL(t *testing.T) {
 		10000,
 	)
 
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = svc.OpenOrResumeUpload(
-		context.Background(),
-		validInitUploadRequest(),
-	)
-
 	if err == nil {
 		t.Fatal("expected invalid TTL error")
+	}
+	if err.Error() != "upload session TTL must be positive" {
+		t.Fatalf("expected invalid TTL error, got %v", err)
 	}
 	if repo.called {
 		t.Fatal("repository must not be called with invalid TTL")

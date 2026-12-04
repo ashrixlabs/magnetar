@@ -11,7 +11,6 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
-
 // UploadChunk accepts one sequential chunk for an upload session.
 //
 // Ordering is intentional:
@@ -95,21 +94,21 @@ func (s *IngestionService) UploadChunk(ctx context.Context, params UploadChunkPa
 	}
 
 	oldSize := info.Size()
-	endOffset := params.Offset + int64(len(params.Data))
-
-	growth := endOffset - oldSize
-	growth = max(growth, 0)
-
-	reservation, err := s.admission.ReserveStaging(s.quota, growth)
-	if err != nil {
-		return UploadChunkResult{}, err
-	}
 
 	// DB is authoritative. A file shorter than its committed
 	// offset means acknowledged data is missing. Do not guess or silently
 	// advance the offset; recovery must reconcile this condition.
 	if oldSize < session.DurableOffset {
 		return UploadChunkResult{}, ErrStagingRecoveryRequired
+	}
+
+	endOffset := params.Offset + int64(len(params.Data))
+
+	growth := endOffset - oldSize
+	growth = max(growth, 0)
+	reservation, err := s.admission.ReserveStaging(s.quota, growth)
+	if err != nil {
+		return UploadChunkResult{}, err
 	}
 
 	// A previous process may have written and synced bytes but crashed

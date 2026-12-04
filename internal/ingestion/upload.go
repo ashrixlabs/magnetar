@@ -38,6 +38,12 @@ var (
 	ErrChunkGap                = errors.New("upload chunk has an offset gap")
 	ErrChunkConflict           = errors.New("upload chunk conflicts with previously received bytes")
 	ErrStagingRecoveryRequired = errors.New("staging file requires recovery")
+	ErrUploadIncomplete        = errors.New("upload is incomplete")
+	ErrUploadAlreadyFinalizing = errors.New("upload is already being finalized")
+	ErrUploadIntegrityMismatch = errors.New("uploaded content integrity mismatch")
+
+	ErrFinalizerClosed          = errors.New("finalization worker is closed")
+	ErrFinalizationBackpressure = errors.New("finalization queue is full")
 )
 
 type InitUploadRequest struct {
@@ -104,6 +110,8 @@ type UploadRepository interface {
 	InitUpload(ctx context.Context, req InitUploadRequest, now time.Time, sessionTTL time.Duration) (InitUploadResult, error)
 	GetForUpload(ctx context.Context, params GetUploadSessionParams) (UploadSession, error)
 	AdvanceOffset(ctx context.Context, params AdvanceUploadOffsetParams, now time.Time) error
+	MarkStaged(ctx context.Context, params MarkUploadStagedParams, now time.Time) error
+	MarkRejected(ctx context.Context, params MarkUploadStagedParams, now time.Time) error
 }
 
 type UploadChunkParams struct {
@@ -147,4 +155,12 @@ type IngestedVersionRepository interface {
 	Commit(ctx context.Context, params CommitVersionParams) error
 	GetLatest(ctx context.Context, sourceID, relativePath string) (IngestedVersion, error)
 	ListByPath(ctx context.Context, sourceID, relativePath string, limit int) ([]IngestedVersion, error)
+}
+
+// MarkUploadStagedParams identifies the authenticated session and the digest
+// that was independently calculated from the complete staging file.
+type MarkUploadStagedParams struct {
+	AgentID        string
+	SessionID      string
+	ExpectedSHA256 []byte
 }

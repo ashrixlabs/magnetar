@@ -84,6 +84,12 @@ func TestMapUploadError(t *testing.T) {
 		{"stale generation", ingestion.ErrStaleUploadObservation, codes.FailedPrecondition},
 		{"generation conflict", ingestion.ErrUploadObservationConflict, codes.Aborted},
 		{"expired session", ingestion.ErrUploadSessionExpired, codes.FailedPrecondition},
+		{"missing upload session", ingestion.ErrUploadSessionNotFound, codes.NotFound},
+		{"inactive upload session", ingestion.ErrUploadSessionNotActive, codes.FailedPrecondition},
+		{"incomplete upload", ingestion.ErrUploadIncomplete, codes.FailedPrecondition},
+		{"integrity mismatch", ingestion.ErrUploadIntegrityMismatch, codes.DataLoss},
+		{"staging recovery required", ingestion.ErrStagingRecoveryRequired, codes.FailedPrecondition},
+		{"finalization queue full", ingestion.ErrFinalizationBackpressure, codes.ResourceExhausted},
 		{"object size conflict", ingestion.ErrContentObjectSizeConflict, codes.DataLoss},
 		{"unexpected error", errors.New("database unavailable"), codes.Internal},
 	}

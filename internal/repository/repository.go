@@ -80,6 +80,10 @@ type UploadSessionRepository interface {
 	InitUpload(ctx context.Context, req ingestion.InitUploadRequest, now time.Time, sessionTTL time.Duration) (ingestion.InitUploadResult, error)
 	GetForUpload(ctx context.Context, params ingestion.GetUploadSessionParams) (ingestion.UploadSession, error)
 	AdvanceOffset(ctx context.Context, params ingestion.AdvanceUploadOffsetParams, now time.Time) error
+
+	MarkStaged(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error
+	MarkRejected(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error
+	
 	ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error)
 
 	// ResetOffsetForRecovery resets durable_offset to zero only if the

@@ -29,8 +29,26 @@ func TestDefaultConfig(t *testing.T) {
 		t.Error("HTTP should be disabled by default")
 	}
 
-	if cfg.Ingestion.MaxConcurrentChunks <= 0 {
-		t.Error("max concurrent chunks should be positive")
+	if cfg.Ingestion.MaxConcurrentUploads != 10 ||
+		cfg.Ingestion.MaxConcurrentPerAgent != 10 ||
+		cfg.Ingestion.MaxConcurrentStaging != 10 {
+		t.Error("unexpected upload concurrency defaults")
+	}
+
+	if cfg.Ingestion.OperationTimeout.Value() != 10*time.Second {
+		t.Error("unexpected ingestion operation timeout")
+	}
+
+	if cfg.Ingestion.UploadSessionTTL.Value() != 10*time.Second {
+		t.Error("unexpected upload session TTL")
+	}
+
+	if cfg.Ingestion.MaxConcurrentFinalizations <= 0 {
+		t.Error("finalization workers should be positive")
+	}
+
+	if cfg.Ingestion.MaxChunkBytes <= 0 || cfg.Ingestion.MaxStagingBytes <= 0 {
+		t.Error("upload chunk and staging limits should be positive")
 	}
 
 	if cfg.Background.RecoveryInterval.Value() != 30*time.Second {
@@ -106,19 +124,19 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: "must be provided together",
 		},
 		{
-			name: "invalid chunk concurrency",
-			modify: func(c *Config) {
-				c.Ingestion.MaxConcurrentChunks = 0
-			},
-			wantErr: "max_concurrent_chunks",
-		},
-		{
 			name: "invalid finalization concurrency",
 			modify: func(c *Config) {
 				c.Ingestion.MaxConcurrentFinalizations = 0
 			},
 			wantErr: "max_concurrent_finalizations",
 		},
+		{
+			name: "multiple finalization workers are allowed",
+			modify: func(c *Config) {
+				c.Ingestion.MaxConcurrentFinalizations = 4
+			},
+		},
+
 		{
 			name: "invalid promotion workers",
 			modify: func(c *Config) {
@@ -132,6 +150,55 @@ func TestConfigValidate(t *testing.T) {
 				c.Ingestion.PromotionQueueSize = 0
 			},
 			wantErr: "promotion_queue_size",
+		},
+		{
+			name: "invalid concurrent uploads",
+			modify: func(c *Config) {
+				c.Ingestion.MaxConcurrentUploads = 0
+			},
+			wantErr: "max_concurrent_uploads",
+		},
+		{
+			name: "invalid per-agent concurrency",
+			modify: func(c *Config) {
+				c.Ingestion.MaxConcurrentPerAgent = 0
+			},
+			wantErr: "max_concurrent_per_agent",
+		},
+		{
+			name: "invalid staging concurrency",
+			modify: func(c *Config) {
+				c.Ingestion.MaxConcurrentStaging = 0
+			},
+			wantErr: "max_concurrent_staging",
+		},
+		{
+			name: "invalid operation timeout",
+			modify: func(c *Config) {
+				c.Ingestion.OperationTimeout = 0
+			},
+			wantErr: "operation_timeout",
+		},
+		{
+			name: "invalid upload session ttl",
+			modify: func(c *Config) {
+				c.Ingestion.UploadSessionTTL = 0
+			},
+			wantErr: "upload_session_ttl",
+		},
+		{
+			name: "invalid maximum chunk size",
+			modify: func(c *Config) {
+				c.Ingestion.MaxChunkBytes = 0
+			},
+			wantErr: "max_chunk_bytes",
+		},
+		{
+			name: "invalid staging quota",
+			modify: func(c *Config) {
+				c.Ingestion.MaxStagingBytes = 0
+			},
+			wantErr: "max_staging_bytes",
 		},
 		{
 			name: "invalid recovery interval",
@@ -193,6 +260,15 @@ storage:
 background:
   recovery_interval: "45s"
   cleanup_interval: "10m"
+
+ingestion:
+  max_concurrent_uploads: 12
+  max_concurrent_per_agent: 6
+  max_concurrent_staging: 3
+  operation_timeout: "15s"
+  upload_session_ttl: "20m"
+  max_chunk_bytes: 8192
+  max_staging_bytes: 1048576
 `
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -219,6 +295,21 @@ background:
 			"expected default promotion workers 3, got %d",
 			cfg.Ingestion.PromotionWorkers,
 		)
+	}
+
+	if cfg.Ingestion.MaxConcurrentUploads != 12 ||
+		cfg.Ingestion.MaxConcurrentPerAgent != 6 ||
+		cfg.Ingestion.MaxConcurrentStaging != 3 {
+		t.Error("ingestion concurrency values were not parsed correctly")
+	}
+	if cfg.Ingestion.OperationTimeout.Value() != 15*time.Second {
+		t.Error("ingestion operation timeout was not parsed correctly")
+	}
+	if cfg.Ingestion.UploadSessionTTL.Value() != 20*time.Minute {
+		t.Error("upload session TTL was not parsed correctly")
+	}
+	if cfg.Ingestion.MaxChunkBytes != 8192 || cfg.Ingestion.MaxStagingBytes != 1048576 {
+		t.Error("ingestion byte limits were not parsed correctly")
 	}
 
 	if cfg.Background.RecoveryInterval.Value() != 45*time.Second {

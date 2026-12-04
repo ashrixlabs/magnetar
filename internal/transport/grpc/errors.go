@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -32,22 +33,38 @@ func mapUploadError(err error) error {
 
 	case errors.Is(err, ingestion.ErrUploadSessionExpired):
 		return status.Error(codes.FailedPrecondition, "upload session expired; submit a new observation")
+	case errors.Is(err, ingestion.ErrUploadSessionNotFound):
+		return status.Error(codes.NotFound, "upload session not found")
+	case errors.Is(err, ingestion.ErrUploadSessionNotActive):
+		return status.Error(codes.FailedPrecondition, "upload session is not active")
+	case errors.Is(err, ingestion.ErrStagingRecoveryRequired):
+		return status.Error(codes.FailedPrecondition, "upload staging requires recovery")
 
+	case errors.Is(err, ingestion.ErrUploadIncomplete):
+		return status.Error(codes.FailedPrecondition, "upload is incomplete")
+	case errors.Is(err, ingestion.ErrUploadIntegrityMismatch):
+		return status.Error(codes.DataLoss, "uploaded content failed integrity verification")
+	case errors.Is(err, ingestion.ErrFinalizationBackpressure):
+		return resourceExhaustedWithRetry("finalization capacity temporarily exhausted", DefaultUploadRetryAfter)
+	case errors.Is(err, ingestion.ErrUploadAlreadyFinalizing):
+		return resourceExhaustedWithRetry("upload finalization is already in progress", DefaultUploadRetryAfter)
+	case errors.Is(err, ingestion.ErrFinalizerClosed):
+		return status.Error(codes.Unavailable, "finalization service is shutting down")
 	case errors.Is(err, ingestion.ErrContentObjectSizeConflict):
 		return status.Error(codes.DataLoss, "stored content metadata is inconsistent")
-	case errors.Is(err, ingestion.ErrUploadBackpressure):
+	case errors.Is(err, backpressure.ErrUploadBackpressure):
 		return resourceExhaustedWithRetry(
 			"upload capacity temporarily exhausted",
 			DefaultUploadRetryAfter,
 		)
 
-	case errors.Is(err, ingestion.ErrUploadSessionBusy):
+	case errors.Is(err, backpressure.ErrUploadSessionBusy):
 		return resourceExhaustedWithRetry(
 			"upload session is busy",
 			DefaultUploadRetryAfter,
 		)
 
-	case errors.Is(err, ingestion.ErrStagingQuotaExceeded):
+	case errors.Is(err, backpressure.ErrStagingQuotaExceeded):
 		return resourceExhaustedWithRetry(
 			"staging capacity temporarily exhausted",
 			5*time.Second,

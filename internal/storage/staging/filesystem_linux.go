@@ -141,6 +141,9 @@ func (s *Filesystem) Open(sessionID string) (File, error) {
 		0,
 	)
 	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return nil, fmt.Errorf("open staging file: %w", ErrStagingFileMissing)
+		}
 		return nil, fmt.Errorf("open staging file: %w", err)
 	}
 

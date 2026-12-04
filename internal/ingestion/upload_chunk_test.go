@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
-func newTestStagingQuota(t *testing.T) *StagingQuota {
+func newTestStagingQuota(t *testing.T) *backpressure.StagingQuota {
 	t.Helper()
 
-	quota, err := NewStagingQuota(1024, 4)
+	quota, err := backpressure.NewStagingQuota(1024, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +167,13 @@ func (r *orderingRepo) InitUpload(ctx context.Context, req InitUploadRequest, no
 	return InitUploadResult{}, nil
 }
 
+func (r *orderingRepo) MarkStaged(ctx context.Context, params MarkUploadStagedParams, now time.Time) error {
+	return nil
+}
+func (r *orderingRepo) MarkRejected(ctx context.Context, params MarkUploadStagedParams, now time.Time) error {
+	return nil
+}
+
 func TestChunkService_UploadChunk_Ordering(t *testing.T) {
 	recorder := &orderingRecorder{}
 
@@ -188,7 +196,7 @@ func TestChunkService_UploadChunk_Ordering(t *testing.T) {
 		},
 	}
 
-	a, err := NewUploadAdmission(UploadAdmissionConfig{
+	a, err := backpressure.NewUploadAdmission(backpressure.UploadAdmissionConfig{
 		MaxConcurrentUploads:  2,
 		MaxConcurrentPerAgent: 1,
 		MaxConcurrentStaging:  1,
@@ -272,7 +280,7 @@ func newOrderingService(
 			ExpiresAt:     time.Now().Add(time.Hour),
 		},
 	}
-	a, err := NewUploadAdmission(UploadAdmissionConfig{
+	a, err := backpressure.NewUploadAdmission(backpressure.UploadAdmissionConfig{
 		MaxConcurrentUploads:  100,
 		MaxConcurrentPerAgent: 100,
 		MaxConcurrentStaging:  3,
@@ -549,7 +557,7 @@ func TestChunkService_UploadChunk_MissingStagingFileRequiresRecovery(t *testing.
 		},
 	}
 
-	a, err := NewUploadAdmission(UploadAdmissionConfig{
+	a, err := backpressure.NewUploadAdmission(backpressure.UploadAdmissionConfig{
 		MaxConcurrentUploads:  2,
 		MaxConcurrentPerAgent: 1,
 		MaxConcurrentStaging:  1,
@@ -713,7 +721,7 @@ func TestChunkService_UploadChunk_ConcurrentConflictingRequests(t *testing.T) {
 		case err == nil:
 			successes++
 
-		case errors.Is(err, ErrChunkConflict):
+		case errors.Is(err, ErrChunkConflict) || errors.Is(err, backpressure.ErrUploadSessionBusy):
 			conflicts++
 
 		default:
@@ -866,7 +874,7 @@ func TestChunkService_UploadChunk_RetryEntireDurablePrefix(t *testing.T) {
 		},
 	}
 
-	a, err := NewUploadAdmission(UploadAdmissionConfig{
+	a, err := backpressure.NewUploadAdmission(backpressure.UploadAdmissionConfig{
 		MaxConcurrentUploads:  2,
 		MaxConcurrentPerAgent: 1,
 		MaxConcurrentStaging:  1,

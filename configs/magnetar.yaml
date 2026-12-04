@@ -28,8 +28,17 @@ storage:
   multipart_concurrency: 1
 
 ingestion:
-  max_concurrent_chunks: 5
-  max_concurrent_finalizations: 2
+  max_concurrent_uploads: 10
+  max_concurrent_per_agent: 10
+  max_concurrent_staging: 10
+  operation_timeout: "10s"
+  upload_session_ttl: "10s"
+  max_chunk_bytes: 10000
+  max_staging_bytes: 4096
+  # Number of files that can be verified concurrently.
+  max_concurrent_finalizations: 4
+  # Additional distinct jobs waiting for a worker.
+  finalization_queue_size: 16
   promotion_workers: 3
   promotion_queue_size: 30
 

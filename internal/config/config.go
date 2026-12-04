@@ -56,10 +56,17 @@ type StorageConfig struct {
 }
 
 type IngestionConfig struct {
-	MaxConcurrentChunks        int `yaml:"max_concurrent_chunks"`
-	MaxConcurrentFinalizations int `yaml:"max_concurrent_finalizations"`
-	PromotionWorkers           int `yaml:"promotion_workers"`
-	PromotionQueueSize         int `yaml:"promotion_queue_size"`
+	MaxConcurrentUploads       int      `yaml:"max_concurrent_uploads"`
+	MaxConcurrentPerAgent      int      `yaml:"max_concurrent_per_agent"`
+	MaxConcurrentStaging       int      `yaml:"max_concurrent_staging"`
+	OperationTimeout           Duration `yaml:"operation_timeout"`
+	UploadSessionTTL           Duration `yaml:"upload_session_ttl"`
+	MaxChunkBytes              int      `yaml:"max_chunk_bytes"`
+	MaxStagingBytes            int64    `yaml:"max_staging_bytes"`
+	MaxConcurrentFinalizations int      `yaml:"max_concurrent_finalizations"`
+	FinalizationQueueSize      int      `yaml:"finalization_queue_size"`
+	PromotionWorkers           int      `yaml:"promotion_workers"`
+	PromotionQueueSize         int      `yaml:"promotion_queue_size"`
 }
 
 type AgentConfig struct {
@@ -116,8 +123,15 @@ func DefaultConfig() Config {
 			MigrationTimeout: Duration(60 * time.Second),
 		},
 		Ingestion: IngestionConfig{
-			MaxConcurrentChunks:        5,
-			MaxConcurrentFinalizations: 2,
+			MaxConcurrentUploads:       10,
+			MaxConcurrentPerAgent:      10,
+			MaxConcurrentStaging:       10,
+			OperationTimeout:           Duration(10 * time.Second),
+			UploadSessionTTL:           Duration(10 * time.Second),
+			MaxChunkBytes:              10000,
+			MaxStagingBytes:            4096,
+			MaxConcurrentFinalizations: 4,
+			FinalizationQueueSize:      16,
 			PromotionWorkers:           3,
 			PromotionQueueSize:         30,
 		},
@@ -254,10 +268,6 @@ func (c Config) Validate() error {
 		return fmt.Errorf("storage multipart_concurrency must be positive")
 	}
 
-	if c.Ingestion.MaxConcurrentChunks <= 0 {
-		return fmt.Errorf("ingestion.max_concurrent_chunks must be greater than zero")
-	}
-
 	if c.Ingestion.MaxConcurrentFinalizations <= 0 {
 		return fmt.Errorf("ingestion.max_concurrent_finalizations must be greater than zero")
 	}
@@ -268,6 +278,34 @@ func (c Config) Validate() error {
 
 	if c.Ingestion.PromotionQueueSize <= 0 {
 		return fmt.Errorf("ingestion.promotion_queue_size must be greater than zero")
+	}
+
+	if c.Ingestion.MaxConcurrentUploads <= 0 {
+		return fmt.Errorf("ingestion.max_concurrent_uploads must be greater than zero")
+	}
+
+	if c.Ingestion.MaxConcurrentPerAgent <= 0 {
+		return fmt.Errorf("ingestion.max_concurrent_per_agent must be greater than zero")
+	}
+
+	if c.Ingestion.MaxConcurrentStaging <= 0 {
+		return fmt.Errorf("ingestion.max_concurrent_staging must be greater than zero")
+	}
+
+	if c.Ingestion.OperationTimeout.Value() <= 0 {
+		return fmt.Errorf("ingestion.operation_timeout must be greater than zero")
+	}
+
+	if c.Ingestion.UploadSessionTTL.Value() <= 0 {
+		return fmt.Errorf("ingestion.upload_session_ttl must be greater than zero")
+	}
+
+	if c.Ingestion.MaxChunkBytes <= 0 {
+		return fmt.Errorf("ingestion.max_chunk_bytes must be greater than zero")
+	}
+
+	if c.Ingestion.MaxStagingBytes <= 0 {
+		return fmt.Errorf("ingestion.max_staging_bytes must be greater than zero")
 	}
 
 	if c.Background.RecoveryInterval.Value() <= 0 {

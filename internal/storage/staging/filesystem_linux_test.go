@@ -306,7 +306,7 @@ func TestFilesystem_Remove(t *testing.T) {
 
 	_, err = storage.Open(sessionID)
 
-	if !errors.Is(err, unix.ENOENT) {
+	if !errors.Is(err, ErrStagingFileMissing) {
 		t.Fatalf("Open error = %v, want ENOENT", err)
 	}
 }

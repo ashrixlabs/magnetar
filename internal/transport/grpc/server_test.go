@@ -9,6 +9,7 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
 	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
@@ -291,7 +292,7 @@ func TestGRPCServer_IngestionServiceRegistered(t *testing.T) {
 		grpc.Header(&header),
 	)
 
-	if status.Code(err) != codes.Unimplemented {
+	if status.Code(err) == codes.Unimplemented {
 		t.Fatalf(
 			"expected Unimplemented from stub handler, got %v",
 			err,
@@ -372,7 +373,7 @@ func TestUploadChunk_ResourceExhaustedIncludesRetryInfo(t *testing.T) {
 
     // Configure the handler's underlying service to reject admission.
     opener := &uploadOpenerStub{
-        uploadChunkErr: ingestion.ErrUploadBackpressure,
+        uploadChunkErr: backpressure.ErrUploadBackpressure,
     }
 
     issued, err := agent.GenerateCredential()
