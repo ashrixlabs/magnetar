@@ -1,4 +1,4 @@
-package ingestion
+package upload_finalize
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	. "github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 	"github.com/google/uuid"
 )
@@ -22,6 +23,11 @@ type finalizerRepoStub struct {
 	getStarted chan struct{}
 	getRelease chan struct{}
 	getOnce    sync.Once
+}
+
+// ListStaged implements [ingestion.UploadRepository].
+func (r *finalizerRepoStub) ListStaged(ctx context.Context, limit int) ([]UploadSession, error) {
+	panic("unimplemented")
 }
 
 func (r *finalizerRepoStub) InitUpload(context.Context, InitUploadRequest, time.Time, time.Duration) (InitUploadResult, error) {
@@ -72,7 +78,7 @@ func (r *finalizerRepoStub) MarkRejected(_ context.Context, p MarkUploadStagedPa
 	return nil
 }
 
-func newFinalizerTest(t *testing.T, content []byte, expected []byte) (*Finalizer, *finalizerRepoStub, string) {
+func newFinalizerTest(t *testing.T, content []byte, expected []byte) (*UploadFinalizeService, *finalizerRepoStub, string) {
 	t.Helper()
 	root := t.TempDir()
 	store, err := staging.NewFilesystem(root)
@@ -103,7 +109,7 @@ func newFinalizerTest(t *testing.T, content []byte, expected []byte) (*Finalizer
 		ExpectedSHA256: expected, DurableOffset: int64(len(content)),
 		State: UploadStateUploading, ExpiresAt: time.Now().Add(time.Hour),
 	}}
-	f, err := NewFinalizer(repo, store, 1, 2)
+	f, err := NewUploadFinalizeService(repo, store, 1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,6 +315,11 @@ type parallelFinalizerRepo struct {
 	twoOnce    sync.Once
 }
 
+// ListStaged implements [ingestion.UploadRepository].
+func (r *parallelFinalizerRepo) ListStaged(ctx context.Context, limit int) ([]UploadSession, error) {
+	panic("unimplemented")
+}
+
 func (r *parallelFinalizerRepo) InitUpload(
 	context.Context,
 	InitUploadRequest,
@@ -472,7 +483,7 @@ func TestFinalizer_TwoWorkersProcessDifferentSessionsConcurrently(
 		release:    make(chan struct{}),
 	}
 
-	finalizer, err := NewFinalizer(repo, store, 2, 2)
+	finalizer, err := NewUploadFinalizeService(repo, store, 2, 2)
 	if err != nil {
 		t.Fatal(err)
 	}

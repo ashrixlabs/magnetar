@@ -1,4 +1,4 @@
-package ingestion
+package upload_chunk
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	. "github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
@@ -45,8 +46,10 @@ type orderingFile struct {
 	data     []byte
 
 	// Add to orderingFile:
-	writeErr error
-	syncErr  error
+	writeErr     error
+	syncErr      error
+	writeEntered chan struct{}
+	releaseWrite chan struct{}
 }
 
 func (f *orderingFile) ReadAt(p []byte, off int64) (int, error) {
@@ -60,6 +63,11 @@ func (f *orderingFile) ReadAt(p []byte, off int64) (int, error) {
 
 func (f *orderingFile) WriteAt(p []byte, off int64) (int, error) {
 	f.recorder.add("write")
+
+	if f.writeEntered != nil {
+		f.writeEntered <- struct{}{}
+		<-f.releaseWrite
+	}
 
 	if f.writeErr != nil {
 		return 0, f.writeErr
@@ -128,9 +136,9 @@ func (s *orderingStorage) Open(string) (staging.File, error) {
 	return s.file, nil
 }
 
-func (s *orderingStorage) Remove(string) error { return nil }
-func (s *orderingStorage) Close() error        { return nil }
-func (s *orderingStorage) TotalSize() (int64, error)        { return 0,nil }
+func (s *orderingStorage) Remove(string) error       { return nil }
+func (s *orderingStorage) Close() error              { return nil }
+func (s *orderingStorage) TotalSize() (int64, error) { return 0, nil }
 
 type orderingRepo struct {
 	recorder *orderingRecorder
@@ -138,6 +146,11 @@ type orderingRepo struct {
 
 	// Add to orderingRepo:
 	advanceErr error
+}
+
+// ListStaged implements [ingestion.UploadRepository].
+func (r *orderingRepo) ListStaged(ctx context.Context, limit int) ([]UploadSession, error) {
+	panic("unimplemented")
 }
 
 func (r *orderingRepo) GetForUpload(
@@ -206,7 +219,7 @@ func TestChunkService_UploadChunk_Ordering(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	service, err := NewIngestionService(repo, a, 5*time.Second, newTestStagingQuota(t), storage, 4)
+	service, err := NewUploadChunkService(repo, a, newTestStagingQuota(t), storage, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +268,7 @@ func newOrderingService(
 	data []byte,
 	durableOffset int64,
 	expectedSize int64,
-) (*IngestionService, *orderingRepo, *orderingFile, *orderingRecorder) {
+) (*UploadChunkService, *orderingRepo, *orderingFile, *orderingRecorder) {
 	t.Helper()
 
 	recorder := &orderingRecorder{}
@@ -290,7 +303,7 @@ func newOrderingService(
 		t.Fatal(err)
 	}
 
-	service, err := NewIngestionService(repo, a, 5*time.Second, newTestStagingQuota(t), storage, 4)
+	service, err := NewUploadChunkService(repo, a, newTestStagingQuota(t), storage, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,11 +428,11 @@ func TestChunkService_UploadChunk_RejectsPartialOverlap(t *testing.T) {
 	}
 }
 
-func serviceTestFile(service *IngestionService) *orderingFile {
+func serviceTestFile(service *UploadChunkService) *orderingFile {
 	return service.staging.(*orderingStorage).file
 }
 
-func serviceTestRepo(service *IngestionService) *orderingRepo {
+func serviceTestRepo(service *UploadChunkService) *orderingRepo {
 	return service.repo.(*orderingRepo)
 }
 
@@ -437,9 +450,9 @@ func (s *missingOrderingStorage) Open(string) (staging.File, error) {
 	return nil, staging.ErrStagingFileMissing
 }
 
-func (s *missingOrderingStorage) Remove(string) error { return nil }
-func (s *missingOrderingStorage) Close() error        { return nil }
-func (s *missingOrderingStorage) TotalSize() (int64, error)        { return 0, nil }
+func (s *missingOrderingStorage) Remove(string) error       { return nil }
+func (s *missingOrderingStorage) Close() error              { return nil }
+func (s *missingOrderingStorage) TotalSize() (int64, error) { return 0, nil }
 
 func TestChunkService_UploadChunk_WriteFailureDoesNotAdvanceOffset(t *testing.T) {
 	writeErr := errors.New("disk write failed")
@@ -452,7 +465,7 @@ func TestChunkService_UploadChunk_WriteFailureDoesNotAdvanceOffset(t *testing.T)
 	)
 
 	// Inject the failure into the staging file.
-	// This test is in package ingestion, so the fake is directly accessible.
+	// This test is in package services, so the fake is directly accessible.
 	file := serviceTestFile(service)
 	file.writeErr = writeErr
 
@@ -567,7 +580,7 @@ func TestChunkService_UploadChunk_MissingStagingFileRequiresRecovery(t *testing.
 		t.Fatal(err)
 	}
 
-	service, err := NewIngestionService(repo, a, 5*time.Second, newTestStagingQuota(t), storage, 4)
+	service, err := NewUploadChunkService(repo, a, newTestStagingQuota(t), storage, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -614,62 +627,51 @@ func assertEventOrder(t *testing.T, events []string, expected ...string) {
 	}
 }
 
-func TestChunkService_UploadChunk_ConcurrentIdenticalRequests(t *testing.T) {
-	service, repo, _, _ := newOrderingService(t, nil, 0, 10)
+func TestChunkService_UploadChunk_ConcurrentIdenticalRequestsRejectBusySession(t *testing.T) {
+	service, repo, file, _ := newOrderingService(t, nil, 0, 10)
+	file.writeEntered = make(chan struct{}, 1)
+	file.releaseWrite = make(chan struct{})
 
-	const workers = 2
-
-	var wg sync.WaitGroup
-	wg.Add(workers)
-
-	results := make(chan UploadChunkResult, workers)
-	errs := make(chan error, workers)
-
-	for range workers {
-		go func() {
-			defer wg.Done()
-
-			result, err := service.UploadChunk(
-				context.Background(),
-				UploadChunkParams{
-					AgentID:   "agent",
-					SessionID: "session",
-					Offset:    0,
-					Data:      []byte("data"),
-				},
-			)
-
-			results <- result
-			errs <- err
-		}()
+	runRequest := func() error {
+		_, err := service.UploadChunk(
+			context.Background(),
+			UploadChunkParams{
+				AgentID:   "agent",
+				SessionID: "session",
+				Offset:    0,
+				Data:      []byte("data"),
+			},
+		)
+		return err
 	}
 
-	wg.Wait()
-	close(results)
-	close(errs)
-
-	var success int
-	var duplicate int
-
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("UploadChunk: %v", err)
-		}
-		success++
+	firstResult := make(chan error, 1)
+	go func() { firstResult <- runRequest() }()
+	select {
+	case <-file.writeEntered:
+	case <-time.After(time.Second):
+		close(file.releaseWrite)
+		t.Fatal("first request did not reach staging write")
 	}
 
-	for result := range results {
-		if result.Duplicate {
-			duplicate++
-		}
+	secondResult := make(chan error, 1)
+	go func() { secondResult <- runRequest() }()
+	var secondErr error
+	select {
+	case secondErr = <-secondResult:
+	case <-time.After(time.Second):
+		close(file.releaseWrite)
+		t.Fatal("concurrent request did not return while the session was busy")
 	}
 
-	if success != 2 {
-		t.Fatalf("successful requests = %d, want 2", success)
+	close(file.releaseWrite)
+
+	if !errors.Is(secondErr, backpressure.ErrUploadSessionBusy) {
+		t.Fatalf("concurrent request error=%v, want session busy", secondErr)
 	}
 
-	if duplicate != 1 {
-		t.Fatalf("duplicate responses = %d, want 1", duplicate)
+	if err := <-firstResult; err != nil {
+		t.Fatalf("first UploadChunk: %v", err)
 	}
 
 	if repo.session.DurableOffset != 4 {
@@ -884,7 +886,7 @@ func TestChunkService_UploadChunk_RetryEntireDurablePrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	service, err := NewIngestionService(repo, a, 5*time.Second, newTestStagingQuota(t), storage, 16)
+	service, err := NewUploadChunkService(repo, a, newTestStagingQuota(t), storage, 16)
 	if err != nil {
 		t.Fatal(err)
 	}

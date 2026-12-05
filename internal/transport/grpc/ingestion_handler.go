@@ -13,18 +13,19 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-type UploadOpener interface {
+type IngestionUploadService interface {
 	OpenOrResumeUpload(ctx context.Context, req ingestion.InitUploadRequest) (ingestion.InitUploadResult, error)
 	UploadChunk(ctx context.Context, params ingestion.UploadChunkParams) (ingestion.UploadChunkResult, error)
+	FinalizeUpload(ctx context.Context, params ingestion.FinalizeUploadParams) error
 }
 
 type IngestionHandler struct {
 	pb.UnimplementedIngestionServiceServer
-	uploads UploadOpener
+	ingestionService IngestionUploadService
 }
 
-func NewIngestionHandler(uploads UploadOpener) *IngestionHandler {
-	return &IngestionHandler{uploads: uploads}
+func NewIngestionHandler(ingestionService IngestionUploadService) *IngestionHandler {
+	return &IngestionHandler{ingestionService: ingestionService}
 }
 
 func (h *IngestionHandler) OpenOrResumeUpload(ctx context.Context, req *pb.OpenOrResumeUploadRequest) (*pb.OpenOrResumeUploadResponse, error) {
@@ -53,7 +54,7 @@ func (h *IngestionHandler) OpenOrResumeUpload(ctx context.Context, req *pb.OpenO
 		SourceCtimeNS:         req.GetSourceCtimeNs(),
 	}
 
-	result, err := h.uploads.OpenOrResumeUpload(ctx, domainReq)
+	result, err := h.ingestionService.OpenOrResumeUpload(ctx, domainReq)
 	if err != nil {
 		return nil, mapUploadError(err)
 	}
@@ -71,7 +72,7 @@ func (h *IngestionHandler) UploadChunk(ctx context.Context, req *pb.UploadChunkR
 		return nil, status.Error(codes.Unauthenticated, "unauthenticated")
 	}
 
-	result, err := h.uploads.UploadChunk(
+	result, err := h.ingestionService.UploadChunk(
 		ctx,
 		ingestion.UploadChunkParams{
 			AgentID:   principal.AgentID,
@@ -91,14 +92,24 @@ func (h *IngestionHandler) UploadChunk(ctx context.Context, req *pb.UploadChunkR
 }
 
 func (h *IngestionHandler) FinalizeUpload(ctx context.Context, req *pb.FinalizeUploadRequest) (*pb.FinalizeUploadResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+
 	principal, err := agent.PrincipalFromContext(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "unauthenticated")
 	}
 
-	// The authenticated identity is authoritative.
-	_ = principal.AgentID
-	return nil, status.Error(codes.Unimplemented, "not implemented")
+	err = h.ingestionService.FinalizeUpload(ctx, ingestion.FinalizeUploadParams{
+		AgentID:   principal.AgentID,
+		SessionID: req.GetUploadSessionId(),
+	})
+	if err != nil {
+		return nil, mapUploadError(err)
+	}
+
+	return &pb.FinalizeUploadResponse{}, nil
 }
 
 func uploadResultToProto(result ingestion.InitUploadResult) *proto.OpenOrResumeUploadResponse {

@@ -41,6 +41,9 @@ ingestion:
   finalization_queue_size: 16
   promotion_workers: 3
   promotion_queue_size: 30
+  promotion_batch_size: 100
+  promotion_scan_interval: "5s"
+  promotion_retry_interval: "250ms"
 
 agent:
   credential_ttl: 2160h

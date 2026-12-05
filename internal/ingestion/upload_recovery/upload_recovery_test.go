@@ -1,14 +1,16 @@
-package ingestion
+package upload_recovery
 
 import (
 	"context"
 	"errors"
 	"io"
 	"os"
+
 	// "path/filepath"
 	"testing"
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
@@ -208,14 +210,14 @@ func (r *recoveryTestRepo) ResetOffsetForRecovery(
 			continue
 		}
 
-		if session.State != UploadStateUploading {
-			return ErrUploadSessionNotActive
+		if session.State != ingestion.UploadStateUploading {
+			return ingestion.ErrUploadSessionNotActive
 		}
 		if session.DurableOffset != expectedOffset {
 			if session.DurableOffset == 0 {
 				return nil
 			}
-			return ErrUploadOffsetConflict
+			return ingestion.ErrUploadOffsetConflict
 		}
 
 		session.DurableOffset = 0
@@ -223,12 +225,12 @@ func (r *recoveryTestRepo) ResetOffsetForRecovery(
 		return nil
 	}
 
-	return ErrUploadSessionNotFound
+	return ingestion.ErrUploadSessionNotFound
 }
 
 func newRecoverySession(
 	id string,
-	state UploadState,
+	state ingestion.UploadState,
 	offset int64,
 	expectedSize int64,
 ) RecoverableUpload {
@@ -249,7 +251,7 @@ func TestUploadRecovery_MissingFileWithZeroOffset(t *testing.T) {
 		sessions: []RecoverableUpload{
 			newRecoverySession(
 				recoverySessionA,
-				UploadStateUploading,
+				ingestion.UploadStateUploading,
 				0,
 				100,
 			),
@@ -275,7 +277,7 @@ func TestUploadRecovery_MissingFileWithNonZeroOffset(t *testing.T) {
 		sessions: []RecoverableUpload{
 			newRecoverySession(
 				recoverySessionA,
-				UploadStateUploading,
+				ingestion.UploadStateUploading,
 				64,
 				100,
 			),
@@ -305,7 +307,7 @@ func TestUploadRecovery_FileMatchesDurableOffset(t *testing.T) {
 		sessions: []RecoverableUpload{
 			newRecoverySession(
 				recoverySessionA,
-				UploadStateUploading,
+				ingestion.UploadStateUploading,
 				8,
 				100,
 			),
@@ -336,7 +338,7 @@ func TestUploadRecovery_TruncatesUncommittedTail(t *testing.T) {
 		sessions: []RecoverableUpload{
 			newRecoverySession(
 				recoverySessionA,
-				UploadStateUploading,
+				ingestion.UploadStateUploading,
 				9,
 				100,
 			),
@@ -370,7 +372,7 @@ func TestUploadRecovery_ShortFileClearsAndResetsOffset(t *testing.T) {
 		sessions: []RecoverableUpload{
 			newRecoverySession(
 				recoverySessionA,
-				UploadStateUploading,
+				ingestion.UploadStateUploading,
 				8,
 				100,
 			),
@@ -408,7 +410,7 @@ func TestUploadRecovery_RejectsInvalidOffsets(t *testing.T) {
 				sessions: []RecoverableUpload{
 					newRecoverySession(
 						recoverySessionA,
-						UploadStateUploading,
+						ingestion.UploadStateUploading,
 						tt.offset,
 						tt.size,
 					),
@@ -430,8 +432,8 @@ func TestUploadRecovery_RejectsDuplicateSessionIDs(t *testing.T) {
 	storage := newRecoveryTestStorage()
 	repo := &recoveryTestRepo{
 		sessions: []RecoverableUpload{
-			newRecoverySession(recoverySessionA, UploadStateUploading, 0, 10),
-			newRecoverySession(recoverySessionA, UploadStateStaged, 0, 10),
+			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 0, 10),
+			newRecoverySession(recoverySessionA, ingestion.UploadStateStaged, 0, 10),
 		},
 	}
 
@@ -448,7 +450,7 @@ func TestUploadRecovery_RemovesOrphanFiles(t *testing.T) {
 
 	repo := &recoveryTestRepo{
 		sessions: []RecoverableUpload{
-			newRecoverySession(recoverySessionA, UploadStateUploading, 5, 10),
+			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 5, 10),
 		},
 	}
 
@@ -466,12 +468,12 @@ func TestUploadRecovery_RemovesOrphanFiles(t *testing.T) {
 }
 
 func TestUploadRecovery_DoesNotRemoveFilesForStagedOrTerminalSessions(t *testing.T) {
-	states := []UploadState{
-		UploadStateStaged,
-		UploadStateCommitted,
-		UploadStateExpired,
-		UploadStateSuperseded,
-		UploadStateRejected,
+	states := []ingestion.UploadState{
+		ingestion.UploadStateStaged,
+		ingestion.UploadStateCommitted,
+		ingestion.UploadStateExpired,
+		ingestion.UploadStateSuperseded,
+		ingestion.UploadStateRejected,
 	}
 
 	storage := newRecoveryTestStorage()
@@ -548,7 +550,7 @@ func TestUploadRecovery_TruncateFailureDoesNotResetOffset(t *testing.T) {
 
 	repo := &recoveryTestRepo{
 		sessions: []RecoverableUpload{
-			newRecoverySession(recoverySessionA, UploadStateUploading, 8, 100),
+			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 8, 100),
 		},
 	}
 
@@ -570,7 +572,7 @@ func TestUploadRecovery_SyncFailureDoesNotResetOffset(t *testing.T) {
 
 	repo := &recoveryTestRepo{
 		sessions: []RecoverableUpload{
-			newRecoverySession(recoverySessionA, UploadStateUploading, 8, 100),
+			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 8, 100),
 		},
 	}
 
@@ -591,7 +593,7 @@ func TestUploadRecovery_DatabaseResetFailure(t *testing.T) {
 
 	repo := &recoveryTestRepo{
 		sessions: []RecoverableUpload{
-			newRecoverySession(recoverySessionA, UploadStateUploading, 8, 100),
+			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 8, 100),
 		},
 		resetErr: errors.New("database unavailable"),
 	}
@@ -609,8 +611,8 @@ func TestUploadRecovery_CalculatesActualStagingBytes(t *testing.T) {
 
 	repo := &recoveryTestRepo{
 		sessions: []RecoverableUpload{
-			newRecoverySession(recoverySessionA, UploadStateUploading, 5, 10),
-			newRecoverySession(recoverySessionB, UploadStateStaged, 3, 10),
+			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 5, 10),
+			newRecoverySession(recoverySessionB, ingestion.UploadStateStaged, 3, 10),
 		},
 	}
 
@@ -671,7 +673,7 @@ func TestUploadRecovery_StagingStatFailure(t *testing.T) {
 
 	repo := &recoveryTestRepo{
 		sessions: []RecoverableUpload{
-			newRecoverySession(recoverySessionA, UploadStateUploading, 3, 10),
+			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 3, 10),
 		},
 	}
 

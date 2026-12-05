@@ -14,6 +14,8 @@ func mapUploadError(err error) error {
 	switch {
 	case errors.Is(err, ingestion.ErrInvalidUploadRequest):
 		return status.Error(codes.InvalidArgument, "invalid upload request")
+	case errors.Is(err, ingestion.ErrInvalidFinalizationRequest):
+		return status.Error(codes.InvalidArgument, "invalid upload finalization request")
 
 	case errors.Is(err, ingestion.ErrSourceNotFound):
 		// Do not reveal whether the source exists but belongs to another agent.
@@ -37,6 +39,12 @@ func mapUploadError(err error) error {
 		return status.Error(codes.NotFound, "upload session not found")
 	case errors.Is(err, ingestion.ErrUploadSessionNotActive):
 		return status.Error(codes.FailedPrecondition, "upload session is not active")
+	case errors.Is(err, ingestion.ErrSessionNotFinalizable):
+		return status.Error(codes.FailedPrecondition, "upload session cannot be finalized")
+	case errors.Is(err, ingestion.ErrSessionNotStaged):
+		return status.Error(codes.FailedPrecondition, "upload session is not staged")
+	case errors.Is(err, ingestion.ErrPromotionConflict):
+		return status.Error(codes.Aborted, "upload promotion conflicts with existing version")
 	case errors.Is(err, ingestion.ErrStagingRecoveryRequired):
 		return status.Error(codes.FailedPrecondition, "upload staging requires recovery")
 
@@ -50,6 +58,10 @@ func mapUploadError(err error) error {
 		return resourceExhaustedWithRetry("upload finalization is already in progress", DefaultUploadRetryAfter)
 	case errors.Is(err, ingestion.ErrFinalizerClosed):
 		return status.Error(codes.Unavailable, "finalization service is shutting down")
+	case errors.Is(err, ingestion.ErrPromotionQueueFull):
+		return resourceExhaustedWithRetry("promotion capacity temporarily exhausted", DefaultUploadRetryAfter)
+	case errors.Is(err, ingestion.ErrPromotionClosed):
+		return status.Error(codes.Unavailable, "promotion service is shutting down")
 	case errors.Is(err, ingestion.ErrContentObjectSizeConflict):
 		return status.Error(codes.DataLoss, "stored content metadata is inconsistent")
 	case errors.Is(err, backpressure.ErrUploadBackpressure):

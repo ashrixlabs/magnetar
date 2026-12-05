@@ -9,6 +9,7 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_recovery"
 	"github.com/ashrixlabs/magnetar/internal/management"
 )
 
@@ -84,7 +85,7 @@ type UploadSessionRepository interface {
 	MarkStaged(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error
 	MarkRejected(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error
 	
-	ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error)
+	ListForRecovery(ctx context.Context) ([]upload_recovery.RecoverableUpload, error)
 
 	// ResetOffsetForRecovery resets durable_offset to zero only if the
 	// session is still UPLOADING and its offset still equals expectedOffset.

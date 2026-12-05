@@ -32,14 +32,20 @@ func (s *Server) Run(parent context.Context) error {
 	s.mu.Unlock()
 
 	defer close(s.runDone)
-	defer cancel()
+	var schedulerDone chan error
+	defer func() {
+		cancel()
+		if schedulerDone != nil {
+			<-schedulerDone
+		}
+	}()
 
 	s.logger.Info("starting Magnetar server",
 		"grpc_address", s.config.GRPC.Address,
 		"http_enabled", s.config.HTTP.Enabled,
 	)
 
-	// 1. Start promotion workers.
+	// 1. Start the staged-upload promotion scheduler.
 	// 2. Start recovery and cleanup loops.
 	// 3. Start the gRPC listener.
 
@@ -47,6 +53,12 @@ func (s *Server) Run(parent context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen grpc: %w", err)
 	}
+
+	schedulerDone = make(chan error, 1)
+	go func() {
+		defer close(schedulerDone)
+		schedulerDone <- s.committer.Run(runCtx)
+	}()
 
 	serveErr := make(chan error, 1)
 
@@ -64,6 +76,14 @@ func (s *Server) Run(parent context.Context) error {
 			return fmt.Errorf("grpc server failed: %w", err)
 		}
 		return fmt.Errorf("grpc server stopped unexpectedly")
+	case err := <-schedulerDone:
+		if runCtx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("upload commit scheduler failed: %w", err)
+		}
+		return fmt.Errorf("upload commit scheduler stopped unexpectedly")
 	}
 }
 
@@ -124,9 +144,14 @@ func (s *Server) shutdown(cancel context.CancelFunc, wasStarted bool) {
 		}
 	}
 
-	if s.finalizer != nil {
-		s.finalizer.Close()
+	if s.ingestion != nil {
+		s.ingestion.Close()
 	}
+
+	if s.committer != nil {
+		s.committer.Close()
+	}
+
 	if s.stagingStorage != nil {
 		if err := s.stagingStorage.Close(); err != nil {
 			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("close staging storage: %w", err))

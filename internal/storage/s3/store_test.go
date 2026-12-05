@@ -72,10 +72,7 @@ func TestStoreIntegration(t *testing.T) {
 		_ = store.Delete(context.Background(), key)
 	})
 
-	info, err := store.Put(ctx, key, bytes.NewReader(body), PutOptions{
-		Size:   int64(len(body)),
-		SHA256: digest[:],
-	})
+	info, err := store.Put(ctx, key, bytes.NewReader(body), int64(len(body)), digest[:])
 	if err != nil {
 		t.Fatalf("put object: %v", err)
 	}

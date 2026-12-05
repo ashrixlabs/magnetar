@@ -1,4 +1,4 @@
-package ingestion
+package upload_start
 
 import (
 	"context"
@@ -6,9 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
+	. "github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/validation"
-	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 	"github.com/google/uuid"
 )
 
@@ -33,6 +32,11 @@ type uploadRepoStub struct {
 	ttl    time.Duration
 	result InitUploadResult
 	err    error
+}
+
+// ListStaged implements [ingestion.UploadRepository].
+func (s *uploadRepoStub) ListStaged(ctx context.Context, limit int) ([]UploadSession, error) {
+	panic("unimplemented")
 }
 
 func (s *uploadRepoStub) InitUpload(
@@ -62,7 +66,6 @@ func (s *uploadRepoStub) MarkRejected(ctx context.Context, params MarkUploadStag
 	return nil
 }
 
-
 func TestUploadService_OpenOrResumeUpload(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	ttl := 30 * time.Minute
@@ -80,14 +83,10 @@ func TestUploadService_OpenOrResumeUpload(t *testing.T) {
 	}
 
 	repo := &uploadRepoStub{result: expected}
-	svc, err := NewIngestionService(
-		repo,
-		&backpressure.UploadAdmission{},
-		ttl,
-		&backpressure.StagingQuota{},
-		&staging.Filesystem{},
-		10000,
-	)
+	svc, err := NewUploadStartService(repo, ttl)
+	if err != nil {
+		t.Fatal(err)
+	}
 	svc.now = func() time.Time { return now }
 
 	got, err := svc.OpenOrResumeUpload(context.Background(), req)
@@ -114,14 +113,7 @@ func TestUploadService_OpenOrResumeUpload(t *testing.T) {
 
 func TestUploadService_RejectsInvalidRequestBeforeRepository(t *testing.T) {
 	repo := &uploadRepoStub{}
-	svc, err := NewIngestionService(
-		repo,
-		&backpressure.UploadAdmission{},
-		time.Minute,
-		&backpressure.StagingQuota{},
-		&staging.Filesystem{},
-		10000,
-	)
+	svc, err := NewUploadStartService(repo, time.Minute)
 
 	req := validInitUploadRequest()
 	req.ExpectedSize = -1
@@ -138,14 +130,7 @@ func TestUploadService_RejectsInvalidRequestBeforeRepository(t *testing.T) {
 
 func TestUploadService_RejectsMissingAgent(t *testing.T) {
 	repo := &uploadRepoStub{}
-	svc, err := NewIngestionService(
-		repo,
-		&backpressure.UploadAdmission{},
-		time.Minute,
-		&backpressure.StagingQuota{},
-		&staging.Filesystem{},
-		10000,
-	)
+	svc, err := NewUploadStartService(repo, time.Minute)
 
 	if err != nil {
 		t.Fatal(err)
@@ -169,14 +154,7 @@ func TestUploadService_RejectsMissingAgent(t *testing.T) {
 
 func TestUploadService_RejectsInvalidSessionTTL(t *testing.T) {
 	repo := &uploadRepoStub{}
-	_, err := NewIngestionService(
-		repo,
-		&backpressure.UploadAdmission{},
-		0,
-		&backpressure.StagingQuota{},
-		&staging.Filesystem{},
-		10000,
-	)
+	_, err := NewUploadStartService(repo, 0)
 
 	if err == nil {
 		t.Fatal("expected invalid TTL error")
@@ -192,14 +170,7 @@ func TestUploadService_RejectsInvalidSessionTTL(t *testing.T) {
 func TestUploadService_PropagatesRepositoryError(t *testing.T) {
 	repoErr := errors.New("database unavailable")
 	repo := &uploadRepoStub{err: repoErr}
-	svc, err := NewIngestionService(
-		repo,
-		&backpressure.UploadAdmission{},
-		time.Minute,
-		&backpressure.StagingQuota{},
-		&staging.Filesystem{},
-		10000,
-	)
+	svc, err := NewUploadStartService(repo, time.Minute)
 
 	if err != nil {
 		t.Fatal(err)

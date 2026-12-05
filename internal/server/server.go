@@ -11,8 +11,11 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/config"
-	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
+	ingestion_orchestration "github.com/ashrixlabs/magnetar/internal/ingestion/orchestration"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_commit"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_recovery"
+
 	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/ashrixlabs/magnetar/internal/repository/factory"
@@ -40,11 +43,10 @@ type Server struct {
 	repositories   *repository.Repositories
 	storage        *s3.Store
 	stagingStorage staging.Storage
-	// management *management.Service
-	// ingestion  *ingestion.Service
 
 	grpcServer *grpcTransport.Server
-	finalizer  *ingestion.Finalizer
+	ingestion  *ingestion_orchestration.IngestionOrchestrationService
+	committer  *upload_commit.UploadCommitService
 	listenFn   func(network, address string) (net.Listener, error)
 	// httpServer *httpTransport.Server
 
@@ -79,7 +81,7 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 	}
 
 	// Upload recovery for resolving inconsistency btw staging file and postgres offset of the files
-	recovery := ingestion.NewUploadRecovery(
+	recovery := upload_recovery.NewUploadRecovery(
 		repositories.UploadSessions,
 		stagingStorage,
 	)
@@ -100,6 +102,10 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 		"removed_orphans", recoveryResult.RemovedOrphans,
 		"staging_bytes", recoveryResult.TotalStagingBytes,
 	)
+
+	//===================================================================
+	// INGESTION ORCHESTRATION
+	// ===================================================================
 
 	// BackPressure Config For Ingestion
 	ingestionBackpressure, err := backpressure.NewUploadAdmission(
@@ -129,34 +135,46 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 		return nil, fmt.Errorf("staging quota storage: %w", err)
 	}
 
-	// Ingestion ingestion service
-	ingestionService, err := ingestion.NewIngestionService(
+	// Upload Commit Service (Staged to committed)
+	committer, err := upload_commit.NewUploadCommitService(
+		ctx,
+		repositories.Versions,
+		repositories.UploadSessions,
+		stagingStorage,
+		storage,
+		cfg.Ingestion.PromotionWorkers,
+		cfg.Ingestion.PromotionQueueSize,
+		upload_commit.SchedulerConfig{
+			BatchSize:     cfg.Ingestion.PromotionBatchSize,
+			ScanInterval:  cfg.Ingestion.PromotionScanInterval.Value(),
+			RetryInterval: cfg.Ingestion.PromotionRetryInterval.Value(),
+		},
+	)
+	if err != nil {
+		_ = stagingStorage.Close()
+		_ = closeDB()
+		return nil, fmt.Errorf("initialize upload commit service: %w", err)
+	}
+
+	// Upload Orchestration
+	ingestionService, err := ingestion_orchestration.NewIngestionOrchestrationService(
+		ctx,
 		repositories.UploadSessions,
 		ingestionBackpressure,
 		cfg.Ingestion.UploadSessionTTL.Value(),
+		stagingStorage,
 		stagingQuota,
-		stagingStorage,
 		cfg.Ingestion.MaxChunkBytes,
-	)
-
-	if err != nil {
-		_ = stagingStorage.Close()
-		_ = closeDB()
-		return nil, fmt.Errorf("staging quota storage: %w", err)
-	}
-
-	// Finalization.
-	finalizer, err := ingestion.NewFinalizer(
-		repositories.UploadSessions,
-		stagingStorage,
 		cfg.Ingestion.MaxConcurrentFinalizations,
 		cfg.Ingestion.FinalizationQueueSize,
+		committer,
 	)
 
 	if err != nil {
+		committer.Close()
 		_ = stagingStorage.Close()
 		_ = closeDB()
-		return &Server{}, fmt.Errorf("initialize upload finalizer: %w", err)
+		return nil, fmt.Errorf("initialize ingestion orchestration service: %w", err)
 	}
 
 	// Initialize other Services
@@ -177,7 +195,8 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 		stagingStorage: stagingStorage,
 		repositories:   repositories,
 		grpcServer:     grpcServer,
-		finalizer:      finalizer,
+		ingestion:      ingestionService,
+		committer:      committer,
 		runDone:        make(chan struct{}),
 		shutdownDone:   make(chan struct{}),
 	}

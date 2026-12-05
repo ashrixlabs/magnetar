@@ -67,6 +67,9 @@ type IngestionConfig struct {
 	FinalizationQueueSize      int      `yaml:"finalization_queue_size"`
 	PromotionWorkers           int      `yaml:"promotion_workers"`
 	PromotionQueueSize         int      `yaml:"promotion_queue_size"`
+	PromotionBatchSize         int      `yaml:"promotion_batch_size"`
+	PromotionScanInterval      Duration `yaml:"promotion_scan_interval"`
+	PromotionRetryInterval     Duration `yaml:"promotion_retry_interval"`
 }
 
 type AgentConfig struct {
@@ -134,6 +137,9 @@ func DefaultConfig() Config {
 			FinalizationQueueSize:      16,
 			PromotionWorkers:           3,
 			PromotionQueueSize:         30,
+			PromotionBatchSize:         100,
+			PromotionScanInterval:      Duration(5 * time.Second),
+			PromotionRetryInterval:     Duration(250 * time.Millisecond),
 		},
 		Storage: StorageConfig{
 			Endpoint:             "",
@@ -278,6 +284,18 @@ func (c Config) Validate() error {
 
 	if c.Ingestion.PromotionQueueSize <= 0 {
 		return fmt.Errorf("ingestion.promotion_queue_size must be greater than zero")
+	}
+
+	if c.Ingestion.PromotionBatchSize <= 0 {
+		return fmt.Errorf("ingestion.promotion_batch_size must be greater than zero")
+	}
+
+	if c.Ingestion.PromotionScanInterval.Value() <= 0 {
+		return fmt.Errorf("ingestion.promotion_scan_interval must be greater than zero")
+	}
+
+	if c.Ingestion.PromotionRetryInterval.Value() <= 0 {
+		return fmt.Errorf("ingestion.promotion_retry_interval must be greater than zero")
 	}
 
 	if c.Ingestion.MaxConcurrentUploads <= 0 {

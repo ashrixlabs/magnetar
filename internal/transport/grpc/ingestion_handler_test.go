@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -20,6 +21,7 @@ type uploadOpenerStub struct {
 	req         ingestion.InitUploadRequest
 	result      ingestion.InitUploadResult
 	reqChunk    ingestion.UploadChunkParams
+	reqFinalize ingestion.FinalizeUploadParams
 	resultChunk ingestion.UploadChunkResult
 	err         error
 }
@@ -42,6 +44,15 @@ func (s *uploadOpenerStub) UploadChunk(
 	s.agent = req.AgentID
 	s.reqChunk = req
 	return s.resultChunk, s.err
+}
+
+func (s *uploadOpenerStub) FinalizeUpload(
+	_ context.Context,
+	params ingestion.FinalizeUploadParams,
+) error {
+	s.called = true
+	s.reqFinalize = params
+	return s.err
 }
 
 func TestOpenOrResumeUpload_RequiresAuthentication(t *testing.T) {
@@ -71,6 +82,40 @@ func TestOpenOrResumeUpload_RejectsNilRequest(t *testing.T) {
 	}
 }
 
+func TestFinalizeUpload_DelegatesAuthenticatedSession(t *testing.T) {
+	stub := &uploadOpenerStub{}
+	handler := NewIngestionHandler(stub)
+	ctx := agent.ContextWithPrincipal(
+		context.Background(),
+		agent.Principal{AgentID: "agent-1"},
+	)
+
+	response, err := handler.FinalizeUpload(ctx, &proto.FinalizeUploadRequest{
+		UploadSessionId: "session-1",
+	})
+	if err != nil {
+		t.Fatalf("FinalizeUpload() error = %v", err)
+	}
+	if response == nil {
+		t.Fatal("FinalizeUpload() returned a nil response")
+	}
+	if !stub.called || stub.reqFinalize != (ingestion.FinalizeUploadParams{
+		AgentID:   "agent-1",
+		SessionID: "session-1",
+	}) {
+		t.Fatalf("finalize params = %+v, want authenticated agent and session", stub.reqFinalize)
+	}
+}
+
+func TestFinalizeUpload_RejectsNilRequest(t *testing.T) {
+	handler := NewIngestionHandler(&uploadOpenerStub{})
+
+	_, err := handler.FinalizeUpload(context.Background(), nil)
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("status = %v, want InvalidArgument", status.Code(err))
+	}
+}
+
 func TestMapUploadError(t *testing.T) {
 	tests := []struct {
 		name string
@@ -90,6 +135,9 @@ func TestMapUploadError(t *testing.T) {
 		{"integrity mismatch", ingestion.ErrUploadIntegrityMismatch, codes.DataLoss},
 		{"staging recovery required", ingestion.ErrStagingRecoveryRequired, codes.FailedPrecondition},
 		{"finalization queue full", ingestion.ErrFinalizationBackpressure, codes.ResourceExhausted},
+		{"non-finalizable session", ingestion.ErrSessionNotFinalizable, codes.FailedPrecondition},
+		{"promotion conflict", ingestion.ErrPromotionConflict, codes.Aborted},
+		{"promotion queue full", ingestion.ErrPromotionQueueFull, codes.ResourceExhausted},
 		{"object size conflict", ingestion.ErrContentObjectSizeConflict, codes.DataLoss},
 		{"unexpected error", errors.New("database unavailable"), codes.Internal},
 	}

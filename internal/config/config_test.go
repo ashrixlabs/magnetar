@@ -47,6 +47,12 @@ func TestDefaultConfig(t *testing.T) {
 		t.Error("finalization workers should be positive")
 	}
 
+	if cfg.Ingestion.PromotionBatchSize != 100 ||
+		cfg.Ingestion.PromotionScanInterval.Value() != 5*time.Second ||
+		cfg.Ingestion.PromotionRetryInterval.Value() != 250*time.Millisecond {
+		t.Error("unexpected promotion scheduler defaults")
+	}
+
 	if cfg.Ingestion.MaxChunkBytes <= 0 || cfg.Ingestion.MaxStagingBytes <= 0 {
 		t.Error("upload chunk and staging limits should be positive")
 	}
@@ -150,6 +156,27 @@ func TestConfigValidate(t *testing.T) {
 				c.Ingestion.PromotionQueueSize = 0
 			},
 			wantErr: "promotion_queue_size",
+		},
+		{
+			name: "invalid promotion batch size",
+			modify: func(c *Config) {
+				c.Ingestion.PromotionBatchSize = 0
+			},
+			wantErr: "promotion_batch_size",
+		},
+		{
+			name: "invalid promotion scan interval",
+			modify: func(c *Config) {
+				c.Ingestion.PromotionScanInterval = 0
+			},
+			wantErr: "promotion_scan_interval",
+		},
+		{
+			name: "invalid promotion retry interval",
+			modify: func(c *Config) {
+				c.Ingestion.PromotionRetryInterval = 0
+			},
+			wantErr: "promotion_retry_interval",
 		},
 		{
 			name: "invalid concurrent uploads",
@@ -269,6 +296,9 @@ ingestion:
   upload_session_ttl: "20m"
   max_chunk_bytes: 8192
   max_staging_bytes: 1048576
+  promotion_batch_size: 25
+  promotion_scan_interval: "12s"
+  promotion_retry_interval: "500ms"
 `
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -295,6 +325,12 @@ ingestion:
 			"expected default promotion workers 3, got %d",
 			cfg.Ingestion.PromotionWorkers,
 		)
+	}
+
+	if cfg.Ingestion.PromotionBatchSize != 25 ||
+		cfg.Ingestion.PromotionScanInterval.Value() != 12*time.Second ||
+		cfg.Ingestion.PromotionRetryInterval.Value() != 500*time.Millisecond {
+		t.Error("promotion scheduler settings were not parsed correctly")
 	}
 
 	if cfg.Ingestion.MaxConcurrentUploads != 12 ||

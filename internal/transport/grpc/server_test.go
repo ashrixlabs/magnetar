@@ -69,6 +69,7 @@ type uploadOpenerStub struct {
 	req    ingestion.InitUploadRequest
 	result ingestion.InitUploadResult
 	 uploadChunkErr error
+	 finalizeParams ingestion.FinalizeUploadParams
 	err    error
 }
 
@@ -91,6 +92,14 @@ func (s *uploadOpenerStub) UploadChunk(
     }
 
     return ingestion.UploadChunkResult{}, nil
+}
+
+func (s *uploadOpenerStub) FinalizeUpload(
+    _ context.Context,
+    params ingestion.FinalizeUploadParams,
+) error {
+    s.finalizeParams = params
+    return s.err
 }
 
 // fakeAgentAuthenticator implements interceptors.AgentAuthenticator.

@@ -23,11 +23,6 @@ type ObjectInfo struct {
 	ETag         string
 }
 
-type PutOptions struct {
-	Size   int64
-	SHA256 []byte
-}
-
 var ErrObjectNotFound = errors.New("object not found")
 
 type Store struct {
@@ -46,7 +41,7 @@ func NewStore(client *Client) (*Store, error) {
 	return &Store{client: client}, nil
 }
 
-func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts PutOptions) (ObjectInfo, error) {
+func (s *Store) Put(ctx context.Context, key string, body io.Reader,  size int64, hash []byte) (ObjectInfo, error) {
 	if ctx == nil {
 		return ObjectInfo{}, errors.New("context cannot be nil")
 	}
@@ -56,11 +51,11 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts PutOpt
 	if body == nil {
 		return ObjectInfo{}, errors.New("object body is required")
 	}
-	if opts.Size < 0 {
+	if size < 0 {
 		return ObjectInfo{}, errors.New("object size cannot be negative")
 	}
 
-	if len(opts.SHA256) != 32 {
+	if len(hash) != 32 {
 		return ObjectInfo{}, errors.New("SHA-256 must be a 64-character hexadecimal digest")
 	}
 
@@ -69,7 +64,6 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts PutOpt
 		u.Concurrency = s.client.Config.MultipartConcurrency
 	})
 
-	size := opts.Size
 
 	_, err := uploader.Upload(ctx, &s3client.PutObjectInput{
 		Bucket:        aws.String(s.client.Bucket),
@@ -77,7 +71,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts PutOpt
 		Body:          body,
 		ContentLength: &size,
 		Metadata: map[string]string{
-			"sha256": hex.EncodeToString(opts.SHA256[:]),
+			"sha256": hex.EncodeToString(hash[:]),
 		},
 	})
 
@@ -90,7 +84,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts PutOpt
 		return ObjectInfo{}, fmt.Errorf("verify uploaded object %q: %w", key, err)
 	}
 
-	exists, err := s.Verify(ctx, key, opts.SHA256, size)
+	exists, err := s.Verify(ctx, key, hash, size)
 
 	if err != nil {
 		return ObjectInfo{}, fmt.Errorf("verify uploaded object %q: %w", key, err)

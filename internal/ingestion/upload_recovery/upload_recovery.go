@@ -1,4 +1,4 @@
-package ingestion
+package upload_recovery
 
 import (
 	"context"
@@ -7,13 +7,14 @@ import (
 	"os"
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
 type RecoverableUpload struct {
 	ID            string
 	AgentID       string
-	State         UploadState
+	State         ingestion.UploadState
 	DurableOffset int64
 	ExpectedSize  int64
 	ExpiresAt     time.Time
@@ -96,7 +97,7 @@ func (r *UploadRecovery) Recover(ctx context.Context) (UploadRecoveryResult, err
 		}
 
 		switch session.State {
-		case UploadStateUploading:
+		case ingestion.UploadStateUploading:
 			changed, truncated, reset, err := r.recoverUploading(ctx, session)
 			if err != nil {
 				return result, fmt.Errorf(
@@ -116,13 +117,13 @@ func (r *UploadRecovery) Recover(ctx context.Context) (UploadRecoveryResult, err
 				result.ResetOffsets++
 			}
 
-		case UploadStateStaged:
+		case ingestion.UploadStateStaged:
 			result.StagedSessions = append(result.StagedSessions, session)
 
-		case UploadStateCommitted,
-			UploadStateExpired,
-			UploadStateSuperseded,
-			UploadStateRejected:
+		case ingestion.UploadStateCommitted,
+			ingestion.UploadStateExpired,
+			ingestion.UploadStateSuperseded,
+			ingestion.UploadStateRejected:
 			// Retain any corresponding file. Retention cleanup is a
 			// separate concern and must not be mixed into recovery.
 

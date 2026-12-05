@@ -9,9 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_recovery"
 )
 
-func (r *UploadSessionRepo) ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error) {
+func (r *UploadSessionRepo) ListForRecovery(ctx context.Context) ([]upload_recovery.RecoverableUpload, error) {
 	const query = `
 		SELECT
 			id::text,
@@ -31,10 +32,10 @@ func (r *UploadSessionRepo) ListForRecovery(ctx context.Context) ([]ingestion.Re
 	}
 	defer rows.Close()
 
-	var sessions []ingestion.RecoverableUpload
+	var sessions []upload_recovery.RecoverableUpload
 
 	for rows.Next() {
-		var session ingestion.RecoverableUpload
+		var session upload_recovery.RecoverableUpload
 		var state string
 
 		if err := rows.Scan(

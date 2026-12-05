@@ -33,20 +33,25 @@ var (
 	ErrInvalidUploadOffset       = errors.New("invalid upload offset")
 	ErrContentObjectSizeConflict = errors.New("content hash exists with different size")
 
-	ErrInvalidChunk            = errors.New("invalid upload chunk")
-	ErrChunkTooLarge           = errors.New("upload chunk exceeds maximum size")
-	ErrChunkGap                = errors.New("upload chunk has an offset gap")
-	ErrChunkConflict           = errors.New("upload chunk conflicts with previously received bytes")
-	ErrStagingRecoveryRequired = errors.New("staging file requires recovery")
-	ErrUploadIncomplete        = errors.New("upload is incomplete")
-	ErrUploadAlreadyFinalizing = errors.New("upload is already being finalized")
-	ErrUploadIntegrityMismatch = errors.New("uploaded content integrity mismatch")
+	ErrInvalidChunk               = errors.New("invalid upload chunk")
+	ErrInvalidFinalizationRequest = errors.New("invalid upload finalization request")
+	ErrChunkTooLarge              = errors.New("upload chunk exceeds maximum size")
+	ErrChunkGap                   = errors.New("upload chunk has an offset gap")
+	ErrChunkConflict              = errors.New("upload chunk conflicts with previously received bytes")
+	ErrStagingRecoveryRequired    = errors.New("staging file requires recovery")
+	ErrUploadIncomplete           = errors.New("upload is incomplete")
+	ErrUploadAlreadyFinalizing    = errors.New("upload is already being finalized")
+	ErrUploadIntegrityMismatch    = errors.New("uploaded content integrity mismatch")
 
 	ErrFinalizerClosed          = errors.New("finalization worker is closed")
 	ErrFinalizationBackpressure = errors.New("finalization queue is full")
 
-	ErrSessionNotStaged = errors.New("upload session is not staged")
-	ErrPromotionConflict = errors.New("promotion conflicts with existing version")
+	ErrSessionNotStaged      = errors.New("upload session is not staged")
+	ErrSessionNotFinalizable = errors.New("upload session is not finalizable")
+	ErrPromotionConflict     = errors.New("promotion conflicts with existing version")
+
+	ErrPromotionQueueFull = errors.New("promotion queue is full")
+	ErrPromotionClosed    = errors.New("promotion service is closed")
 )
 
 type InitUploadRequest struct {
@@ -58,6 +63,18 @@ type InitUploadRequest struct {
 	ExpectedSHA256        []byte
 	SourceMtimeNS         int64
 	SourceCtimeNS         int64
+}
+
+type UploadChunkParams struct {
+	AgentID   string
+	SessionID string
+	Offset    int64
+	Data      []byte
+}
+
+type UploadChunkResult struct {
+	DurableOffset int64
+	Duplicate     bool
 }
 
 type UploadSession struct {
@@ -82,6 +99,30 @@ type UploadSession struct {
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
 }
+
+type MarkUploadStagedParams struct {
+	AgentID        string
+	SessionID      string
+	ExpectedSHA256 []byte
+}
+
+type CommitVersionParams struct {
+	SessionID             string
+	AgentID               string
+	SourceID              string
+	RelativePath          string
+	ObservationGeneration int64
+
+	SizeBytes     int64
+	ContentSHA256 []byte
+	ObjectKey     string
+
+	SourceMtimeNS int64
+	SourceCtimeNS int64
+
+	Now time.Time
+}
+
 type InitUploadDisposition int
 
 const (
@@ -102,6 +143,11 @@ type GetUploadSessionParams struct {
 	SessionID string
 }
 
+type FinalizeUploadParams struct {
+	AgentID   string
+	SessionID string
+}
+
 type AdvanceUploadOffsetParams struct {
 	AgentID        string
 	SessionID      string
@@ -115,11 +161,9 @@ type UploadRepository interface {
 	AdvanceOffset(ctx context.Context, params AdvanceUploadOffsetParams, now time.Time) error
 	MarkStaged(ctx context.Context, params MarkUploadStagedParams, now time.Time) error
 	MarkRejected(ctx context.Context, params MarkUploadStagedParams, now time.Time) error
+		ListStaged(ctx context.Context,limit int) ([]UploadSession, error)
+
 }
-
-
-
-
 
 type IngestedVersion struct {
 	ID                    string
@@ -133,9 +177,9 @@ type IngestedVersion struct {
 	CommittedAt           time.Time
 }
 
-
 type IngestedVersionRepository interface {
 	Commit(ctx context.Context, params CommitVersionParams) error
 	GetLatest(ctx context.Context, sourceID, relativePath string) (IngestedVersion, error)
 	ListByPath(ctx context.Context, sourceID, relativePath string, limit int) ([]IngestedVersion, error)
 }
+
