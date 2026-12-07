@@ -73,11 +73,12 @@ func runServer(args []string) error {
 
 	shutdownErr := srv.Shutdown(shutdownCtx)
 
-	if runErr != nil && shutdownErr != nil {
-		return errors.Join(
-			fmt.Errorf("server runtime: %w", runErr),
-			fmt.Errorf("server shutdown: %w", shutdownErr),
-		)
+	var errs []error
+	if runErr != nil {
+		errs = append(errs, fmt.Errorf("server runtime: %w", runErr))
 	}
-	return nil
+	if shutdownErr != nil {
+		errs = append(errs, fmt.Errorf("server shutdown: %w", shutdownErr))
+	}
+	return errors.Join(errs...) // nil when both are nil
 }

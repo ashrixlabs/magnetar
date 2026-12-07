@@ -16,9 +16,13 @@ type IngestedVersionRepo struct {
 	db *pgxpool.Pool
 }
 
+func NewIngestedVersionRepo(db *pgxpool.Pool) *IngestedVersionRepo {
+	return &IngestedVersionRepo{db: db}
+}
+
 
 func (r *IngestedVersionRepo) Commit(ctx context.Context, params ingestion.CommitVersionParams) error {
-	if err := validateCommitPromotionParams(params); err != nil {
+	if err := repository.ValidateCommitPromotionParams(params); err != nil {
 		return err
 	}
 
@@ -90,7 +94,7 @@ func (r *IngestedVersionRepo) Commit(ctx context.Context, params ingestion.Commi
 		expectedSize != params.SizeBytes ||
 		sourceMtimeNS != params.SourceMtimeNS ||
 		sourceCtimeNS != params.SourceCtimeNS ||
-		!equalBytes(expectedSHA256, params.ContentSHA256) {
+		!repository.BytesEqual(expectedSHA256, params.ContentSHA256) {
 		return ingestion.ErrPromotionConflict
 	}
 
@@ -149,36 +153,7 @@ func (r *IngestedVersionRepo) Commit(ctx context.Context, params ingestion.Commi
 	return nil
 }
 
-func validateCommitPromotionParams(params ingestion.CommitVersionParams) error {
-	if params.SessionID == "" || params.AgentID == "" ||
-		params.SourceID == "" || params.RelativePath == "" {
-		return fmt.Errorf("commit promotion: missing identity fields")
-	}
-
-	if params.ObservationGeneration <= 0 {
-		return fmt.Errorf("commit promotion: invalid observation generation")
-	}
-
-	if params.SizeBytes < 0 {
-		return fmt.Errorf("commit promotion: negative size")
-	}
-
-	if len(params.ContentSHA256) != 32 {
-		return fmt.Errorf("commit promotion: SHA-256 must be 32 bytes")
-	}
-
-	if params.ObjectKey == "" {
-		return fmt.Errorf("commit promotion: object key is required")
-	}
-
-	if params.Now.IsZero() {
-		return fmt.Errorf("commit promotion: timestamp is required")
-	}
-
-	return nil
-}
-
-func insertOrVerifyContentObject(ctx context.Context,tx pgx.Tx,params ingestion.CommitVersionParams) error {
+func insertOrVerifyContentObject(ctx context.Context, tx pgx.Tx, params ingestion.CommitVersionParams) error {
 	const insertQuery = `
 		INSERT INTO content_objects (
 			content_sha256,
@@ -226,7 +201,7 @@ func insertOrVerifyContentObject(ctx context.Context,tx pgx.Tx,params ingestion.
 	return nil
 }
 
-func insertOrVerifyIngestedVersion(ctx context.Context,tx pgx.Tx,params ingestion.CommitVersionParams) error {
+func insertOrVerifyIngestedVersion(ctx context.Context, tx pgx.Tx, params ingestion.CommitVersionParams) error {
 	const insertQuery = `
 		INSERT INTO ingested_versions (
 			id,
@@ -279,7 +254,7 @@ func insertOrVerifyIngestedVersion(ctx context.Context,tx pgx.Tx,params ingestio
 	return verifyCommittedVersion(ctx, tx, params)
 }
 
-func verifyCommittedVersion(ctx context.Context,tx pgx.Tx,params ingestion.CommitVersionParams) error {
+func verifyCommittedVersion(ctx context.Context, tx pgx.Tx, params ingestion.CommitVersionParams) error {
 	var (
 		sessionID     string
 		contentSHA256 []byte
@@ -322,7 +297,7 @@ func verifyCommittedVersion(ctx context.Context,tx pgx.Tx,params ingestion.Commi
 	}
 
 	if sessionID != params.SessionID ||
-		!equalBytes(contentSHA256, params.ContentSHA256) ||
+		!repository.BytesEqual(contentSHA256, params.ContentSHA256) ||
 		sizeBytes != params.SizeBytes ||
 		sourceMtimeNS != params.SourceMtimeNS ||
 		sourceCtimeNS != params.SourceCtimeNS {
@@ -332,7 +307,7 @@ func verifyCommittedVersion(ctx context.Context,tx pgx.Tx,params ingestion.Commi
 	return nil
 }
 
-func verifyContentObject(ctx context.Context, tx pgx.Tx,params ingestion.CommitVersionParams) error {
+func verifyContentObject(ctx context.Context, tx pgx.Tx, params ingestion.CommitVersionParams) error {
 	var (
 		sizeBytes int64
 		objectKey string
@@ -397,8 +372,8 @@ func (r *IngestedVersionRepo) GetLatest(ctx context.Context, sourceID string, re
 }
 
 func (r *IngestedVersionRepo) ListByPath(ctx context.Context, sourceID string, relativePath string, limit int) ([]ingestion.IngestedVersion, error) {
-	if limit <= 0 {
-		return nil, errors.New("version list limit must be positive")
+	if err := repository.ValidateVersionListLimit(limit); err != nil {
+		return nil, err
 	}
 
 	rows, err := r.db.Query(ctx, `
@@ -442,20 +417,3 @@ func (r *IngestedVersionRepo) ListByPath(ctx context.Context, sourceID string, r
 
 	return versions, nil
 }
-
-
-func equalBytes(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-
-	return true
-}
-
-var _ repository.IngestedVersionRepository = (*IngestedVersionRepo)(nil)

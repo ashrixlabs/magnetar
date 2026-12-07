@@ -1,4 +1,4 @@
-package upload_recovery
+package uploadrecovery
 
 import (
 	"context"
@@ -34,12 +34,12 @@ func (i recoveryFileInfo) IsDir() bool        { return i.mode.IsDir() }
 func (i recoveryFileInfo) Sys() any           { return nil }
 
 type recoveryTestFile struct {
-	data      []byte
+	data        []byte
 	truncateErr error
-	syncErr   error
-	statErr   error
-	closeErr  error
-	closed    bool
+	syncErr     error
+	statErr     error
+	closeErr    error
+	closed      bool
 }
 
 func (f *recoveryTestFile) ReadAt(p []byte, off int64) (int, error) {
@@ -109,10 +109,10 @@ func (f *recoveryTestFile) Close() error {
 }
 
 type recoveryTestStorage struct {
-	files    map[string]*recoveryTestFile
-	listErr  error
+	files     map[string]*recoveryTestFile
+	listErr   error
 	removeErr error
-	totalErr error
+	totalErr  error
 }
 
 func newRecoveryTestStorage() *recoveryTestStorage {
@@ -176,7 +176,7 @@ func (s *recoveryTestStorage) TotalSize() (int64, error) {
 }
 
 type recoveryTestRepo struct {
-	sessions []RecoverableUpload
+	sessions []ingestion.RecoverableUpload
 	listErr  error
 	resetErr error
 	resets   []string
@@ -184,12 +184,12 @@ type recoveryTestRepo struct {
 
 func (r *recoveryTestRepo) ListForRecovery(
 	ctx context.Context,
-) ([]RecoverableUpload, error) {
+) ([]ingestion.RecoverableUpload, error) {
 	if r.listErr != nil {
 		return nil, r.listErr
 	}
 
-	out := make([]RecoverableUpload, len(r.sessions))
+	out := make([]ingestion.RecoverableUpload, len(r.sessions))
 	copy(out, r.sessions)
 	return out, nil
 }
@@ -233,8 +233,8 @@ func newRecoverySession(
 	state ingestion.UploadState,
 	offset int64,
 	expectedSize int64,
-) RecoverableUpload {
-	return RecoverableUpload{
+) ingestion.RecoverableUpload {
+	return ingestion.RecoverableUpload{
 		ID:            id,
 		AgentID:       "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 		State:         state,
@@ -248,7 +248,7 @@ func newRecoverySession(
 func TestUploadRecovery_MissingFileWithZeroOffset(t *testing.T) {
 	storage := newRecoveryTestStorage()
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(
 				recoverySessionA,
 				ingestion.UploadStateUploading,
@@ -274,7 +274,7 @@ func TestUploadRecovery_MissingFileWithZeroOffset(t *testing.T) {
 func TestUploadRecovery_MissingFileWithNonZeroOffset(t *testing.T) {
 	storage := newRecoveryTestStorage()
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(
 				recoverySessionA,
 				ingestion.UploadStateUploading,
@@ -304,7 +304,7 @@ func TestUploadRecovery_FileMatchesDurableOffset(t *testing.T) {
 	}
 
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(
 				recoverySessionA,
 				ingestion.UploadStateUploading,
@@ -335,7 +335,7 @@ func TestUploadRecovery_TruncatesUncommittedTail(t *testing.T) {
 	storage.files[recoverySessionA] = file
 
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(
 				recoverySessionA,
 				ingestion.UploadStateUploading,
@@ -369,7 +369,7 @@ func TestUploadRecovery_ShortFileClearsAndResetsOffset(t *testing.T) {
 	storage.files[recoverySessionA] = file
 
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(
 				recoverySessionA,
 				ingestion.UploadStateUploading,
@@ -394,9 +394,9 @@ func TestUploadRecovery_ShortFileClearsAndResetsOffset(t *testing.T) {
 
 func TestUploadRecovery_RejectsInvalidOffsets(t *testing.T) {
 	tests := []struct {
-		name    string
-		offset  int64
-		size    int64
+		name   string
+		offset int64
+		size   int64
 	}{
 		{name: "negative offset", offset: -1, size: 100},
 		{name: "negative expected size", offset: 0, size: -1},
@@ -407,7 +407,7 @@ func TestUploadRecovery_RejectsInvalidOffsets(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			storage := newRecoveryTestStorage()
 			repo := &recoveryTestRepo{
-				sessions: []RecoverableUpload{
+				sessions: []ingestion.RecoverableUpload{
 					newRecoverySession(
 						recoverySessionA,
 						ingestion.UploadStateUploading,
@@ -431,7 +431,7 @@ func TestUploadRecovery_RejectsInvalidOffsets(t *testing.T) {
 func TestUploadRecovery_RejectsDuplicateSessionIDs(t *testing.T) {
 	storage := newRecoveryTestStorage()
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 0, 10),
 			newRecoverySession(recoverySessionA, ingestion.UploadStateStaged, 0, 10),
 		},
@@ -449,7 +449,7 @@ func TestUploadRecovery_RemovesOrphanFiles(t *testing.T) {
 	storage.files[recoverySessionB] = &recoveryTestFile{data: []byte("orphan")}
 
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 5, 10),
 		},
 	}
@@ -477,7 +477,7 @@ func TestUploadRecovery_DoesNotRemoveFilesForStagedOrTerminalSessions(t *testing
 	}
 
 	storage := newRecoveryTestStorage()
-	sessions := make([]RecoverableUpload, 0, len(states))
+	sessions := make([]ingestion.RecoverableUpload, 0, len(states))
 
 	ids := []string{
 		recoverySessionA,
@@ -549,7 +549,7 @@ func TestUploadRecovery_TruncateFailureDoesNotResetOffset(t *testing.T) {
 	}
 
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 8, 100),
 		},
 	}
@@ -571,7 +571,7 @@ func TestUploadRecovery_SyncFailureDoesNotResetOffset(t *testing.T) {
 	}
 
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 8, 100),
 		},
 	}
@@ -592,7 +592,7 @@ func TestUploadRecovery_DatabaseResetFailure(t *testing.T) {
 	}
 
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 8, 100),
 		},
 		resetErr: errors.New("database unavailable"),
@@ -610,7 +610,7 @@ func TestUploadRecovery_CalculatesActualStagingBytes(t *testing.T) {
 	storage.files[recoverySessionB] = &recoveryTestFile{data: []byte("123")}
 
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 5, 10),
 			newRecoverySession(recoverySessionB, ingestion.UploadStateStaged, 3, 10),
 		},
@@ -672,7 +672,7 @@ func TestUploadRecovery_StagingStatFailure(t *testing.T) {
 	}
 
 	repo := &recoveryTestRepo{
-		sessions: []RecoverableUpload{
+		sessions: []ingestion.RecoverableUpload{
 			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 3, 10),
 		},
 	}

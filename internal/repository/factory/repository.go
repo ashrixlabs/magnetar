@@ -1,53 +1,16 @@
-package repository
+package factory
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
-	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_recovery"
 	"github.com/ashrixlabs/magnetar/internal/management"
 )
 
-var (
-	ErrNotFound               = errors.New("repository record not found")
-	ErrConflict               = errors.New("repository conflict")
-	ErrInvalidConfig          = errors.New("invalid agent config")
-	ErrRevisionNotPublished   = errors.New("configuration revision has not been published")
-	ErrConfigRevisionOverflow = errors.New("configuration revision overflow")
-)
-
-type CreateSourceParams struct {
-	ID              string
-	AgentID         string
-	Name            string
-	RootPathLabel   string
-	ScanIntervalSec int32
-	MaxFileBytes    int64
-}
-
-type Source struct {
-	ID              string
-	AgentID         string
-	Name            string
-	RootPathLabel   string
-	Enabled         bool
-	ScanIntervalSec int32
-	MaxFileBytes    int64
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-}
-
-type ContentObject struct {
-	ContentSha256 []byte
-	SizeBytes     int64
-	ObjectKey     string
-	CreatedAt     time.Time
-}
 
 // AgentRepository defines persistence operations for registered edge agents.
 type AgentRepository interface {
@@ -70,9 +33,9 @@ type AgentConfigRepository interface {
 
 // SourceRepository defines persistence operations for configured agent file sources.
 type SourceRepository interface {
-	Create(ctx context.Context, params CreateSourceParams) error
-	GetByID(ctx context.Context, id string) (Source, error)
-	ListByAgent(ctx context.Context, agentID string) ([]Source, error)
+	Create(ctx context.Context, params agent.CreateSourceParams) error
+	GetByID(ctx context.Context, id string) (agent.Source, error)
+	ListByAgent(ctx context.Context, agentID string) ([]agent.Source, error)
 	ToggleEnabled(ctx context.Context, id string, enabled bool) error
 }
 
@@ -84,19 +47,25 @@ type UploadSessionRepository interface {
 
 	MarkStaged(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error
 	MarkRejected(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error
-	
-	ListForRecovery(ctx context.Context) ([]upload_recovery.RecoverableUpload, error)
+
+	ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error)
 
 	// ResetOffsetForRecovery resets durable_offset to zero only if the
 	// session is still UPLOADING and its offset still equals expectedOffset.
 	ResetOffsetForRecovery(ctx context.Context, sessionID string, expectedOffset int64, now time.Time) error
 
-	ListStaged(ctx context.Context,limit int) ([]ingestion.UploadSession, error)
+	// ListStaged returns STAGED sessions due for promotion (next_retry_at unset or <= now).
+	ListStaged(ctx context.Context, now time.Time, limit int) ([]ingestion.UploadSession, error)
+
+	// RecordPromotionFailure stores a failed promotion attempt: transient failures
+	// schedule a retry; permanent failures move STAGED -> REJECTED.
+	// A session that is no longer STAGED is left unchanged (returns nil).
+	RecordPromotionFailure(ctx context.Context, params ingestion.RecordPromotionFailureParams, now time.Time) error
 }
 
 // ContentObjectRepository defines lookup operations for deduplicated content objects.
 type ContentObjectRepository interface {
-	GetBySHA256(ctx context.Context, sha256 []byte) (ContentObject, error)
+	GetBySHA256(ctx context.Context, sha256 []byte) (ingestion.ContentObject, error)
 }
 
 // IngestedVersionRepository defines ledger operations for committed file versions.
@@ -106,15 +75,6 @@ type IngestedVersionRepository interface {
 	ListByPath(ctx context.Context, sourceID, relativePath string, limit int) ([]ingestion.IngestedVersion, error)
 }
 
-// Repositories aggregates all repository interfaces required by server services.
-type Repositories struct {
-	Agents         AgentRepository
-	AgentConfigs   AgentConfigRepository
-	Sources        SourceRepository
-	UploadSessions UploadSessionRepository
-	ContentObjects ContentObjectRepository
-	Versions       IngestedVersionRepository
-}
 
 // Validate checks that all repository interfaces are wired.
 func (r *Repositories) Validate() error {
@@ -141,30 +101,3 @@ func (r *Repositories) Validate() error {
 	}
 	return nil
 }
-
-// ValidateAgentConfig verifies that an agent configuration payload is a non-empty JSON object.
-func ValidateAgentConfig(config json.RawMessage) error {
-	if len(config) == 0 {
-		return fmt.Errorf("%w: config is empty", ErrInvalidConfig)
-	}
-
-	if !json.Valid(config) {
-		return fmt.Errorf("%w: invalid agent configuration JSON", ErrInvalidConfig)
-	}
-
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(config, &object); err != nil || object == nil {
-		return fmt.Errorf("%w: agent configuration must be a JSON object", ErrInvalidConfig)
-	}
-
-	return nil
-}
-
-// Ensure repository interfaces satisfy service-layer contracts.
-var (
-	_ agent.AgentRepository               = (AgentRepository)(nil)
-	_ management.AgentRepository          = (AgentRepository)(nil)
-	_ management.AgentConfigRepository    = (AgentConfigRepository)(nil)
-	_ ingestion.UploadRepository          = (UploadSessionRepository)(nil)
-	_ ingestion.IngestedVersionRepository = (IngestedVersionRepository)(nil)
-)

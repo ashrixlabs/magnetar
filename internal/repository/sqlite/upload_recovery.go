@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
-	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_recovery"
+	"github.com/ashrixlabs/magnetar/internal/repository"
 )
 
-func (r *UploadSessionRepo) ListForRecovery(ctx context.Context) ([]upload_recovery.RecoverableUpload, error) {
+func (r *UploadSessionRepo) ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error) {
 	const query = `
 		SELECT
 			CAST(id AS TEXT),
@@ -31,10 +31,10 @@ func (r *UploadSessionRepo) ListForRecovery(ctx context.Context) ([]upload_recov
 	}
 	defer rows.Close()
 
-	var sessions []upload_recovery.RecoverableUpload
+	var sessions []ingestion.RecoverableUpload
 
 	for rows.Next() {
-		var session upload_recovery.RecoverableUpload
+		var session ingestion.RecoverableUpload
 		var state string
 		var expiresAt string
 
@@ -66,8 +66,8 @@ func (r *UploadSessionRepo) ListForRecovery(ctx context.Context) ([]upload_recov
 }
 
 func (r *UploadSessionRepo) ResetOffsetForRecovery(ctx context.Context, sessionID string, expectedOffset int64, now time.Time) error {
-	if expectedOffset < 0 {
-		return ingestion.ErrInvalidUploadOffset
+	if err := repository.ValidateRecoveryOffset(expectedOffset); err != nil {
+		return err
 	}
 
 	const updateQuery = `

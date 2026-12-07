@@ -10,6 +10,7 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/google/uuid"
 )
 
@@ -18,7 +19,7 @@ func testHash(seed string) []byte {
 	return sum[:]
 }
 
-func seedAgent(t *testing.T, ctx context.Context, shrepo *SharedRepoForDBBackends, repos *repository.Repositories, name string) (string, []byte) {
+func seedAgent(t *testing.T, ctx context.Context, shrepo *SharedRepoForDBBackends, repos *factory.Repositories, name string) (string, []byte) {
 	t.Helper()
 
 	id := uuid.NewString()

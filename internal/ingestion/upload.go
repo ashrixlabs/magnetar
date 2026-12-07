@@ -161,8 +161,16 @@ type UploadRepository interface {
 	AdvanceOffset(ctx context.Context, params AdvanceUploadOffsetParams, now time.Time) error
 	MarkStaged(ctx context.Context, params MarkUploadStagedParams, now time.Time) error
 	MarkRejected(ctx context.Context, params MarkUploadStagedParams, now time.Time) error
-		ListStaged(ctx context.Context,limit int) ([]UploadSession, error)
+}
 
+type RecoverableUpload struct {
+	ID            string
+	AgentID       string
+	State         UploadState
+	DurableOffset int64
+	ExpectedSize  int64
+	ExpiresAt     time.Time
+	StagingKey    string
 }
 
 type IngestedVersion struct {
@@ -177,9 +185,34 @@ type IngestedVersion struct {
 	CommittedAt           time.Time
 }
 
+type ContentObject struct {
+	ContentSha256 []byte
+	SizeBytes     int64
+	ObjectKey     string
+	CreatedAt     time.Time
+}
+
 type IngestedVersionRepository interface {
 	Commit(ctx context.Context, params CommitVersionParams) error
 	GetLatest(ctx context.Context, sourceID, relativePath string) (IngestedVersion, error)
 	ListByPath(ctx context.Context, sourceID, relativePath string, limit int) ([]IngestedVersion, error)
 }
 
+// RecordPromotionFailureParams describes a failed STAGED -> COMMITTED attempt.
+type RecordPromotionFailureParams struct {
+	SessionID    string
+	Permanent    bool // true: reject the session; false: retry later
+	ErrorCode    string
+	ErrorMessage string
+	NextRetryAt  time.Time // required when !Permanent
+}
+
+func (p RecordPromotionFailureParams) Validate() error {
+	if p.SessionID == "" || p.ErrorCode == "" {
+		return ErrInvalidUploadRequest
+	}
+	if !p.Permanent && p.NextRetryAt.IsZero() {
+		return ErrInvalidUploadRequest
+	}
+	return nil
+}

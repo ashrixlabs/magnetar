@@ -278,7 +278,6 @@ func (s *Filesystem) Close() error {
 	return nil
 }
 
-
 func (s *Filesystem) TotalSize() (int64, error) {
 	if s.closed {
 		return 0, ErrClosed
@@ -309,13 +308,13 @@ func (s *Filesystem) TotalSize() (int64, error) {
 
 		sessionID := strings.TrimSuffix(name, ".part")
 
-if name != sessionID+".part" {
-	return 0, fmt.Errorf("invalid staging entry %q: unexpected filename", name)
-}
+		if name != sessionID+".part" {
+			return 0, fmt.Errorf("invalid staging entry %q: unexpected filename", name)
+		}
 
-if err := validateSessionID(sessionID); err != nil {
-	return 0, fmt.Errorf("invalid staging entry %q: %w", name, err)
-}
+		if err := validateSessionID(sessionID); err != nil {
+			return 0, fmt.Errorf("invalid staging entry %q: %w", name, err)
+		}
 
 		var stat unix.Stat_t
 		if err := unix.Fstatat(
@@ -381,9 +380,6 @@ func (f *filesystemFile) Stat() (os.FileInfo, error) {
 func (f *filesystemFile) Close() error {
 	return f.file.Close()
 }
-
-
-
 
 func validateSessionID(id string) error {
 	if len(id) != 36 {

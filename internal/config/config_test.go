@@ -25,6 +25,10 @@ func TestDefaultConfig(t *testing.T) {
 		t.Errorf("unexpected gRPC address: %s", cfg.GRPC.Address)
 	}
 
+	if cfg.Staging.Directory != filepath.Join(os.TempDir(), "magnetar") {
+		t.Errorf("unexpected staging directory: %s", cfg.Staging.Directory)
+	}
+
 	if cfg.HTTP.Enabled {
 		t.Error("HTTP should be disabled by default")
 	}
@@ -121,6 +125,13 @@ func TestConfigValidate(t *testing.T) {
 				c.Storage.Region = ""
 			},
 			wantErr: "storage.region",
+		},
+		{
+			name: "missing staging directory",
+			modify: func(c *Config) {
+				c.Staging.Directory = " "
+			},
+			wantErr: "staging.directory",
 		},
 		{
 			name: "incomplete storage credentials",
@@ -284,6 +295,9 @@ storage:
   bucket: "magnetar-test"
   region: "us-east-1"
 
+staging:
+  directory: "/custom/magnetar-staging"
+
 background:
   recovery_interval: "45s"
   cleanup_interval: "10m"
@@ -318,6 +332,10 @@ ingestion:
 
 	if cfg.HTTP.Enabled {
 		t.Error("omitted HTTP enabled field should retain its default")
+	}
+
+	if cfg.Staging.Directory != "/custom/magnetar-staging" {
+		t.Errorf("staging directory = %q, want %q", cfg.Staging.Directory, "/custom/magnetar-staging")
 	}
 
 	if cfg.Ingestion.PromotionWorkers != 3 {

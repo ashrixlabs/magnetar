@@ -41,7 +41,9 @@ func NewStore(client *Client) (*Store, error) {
 	return &Store{client: client}, nil
 }
 
-func (s *Store) Put(ctx context.Context, key string, body io.Reader,  size int64, hash []byte) (ObjectInfo, error) {
+// Put must always verify after putting in s3 storage, to make sure
+// The object was successfully stored
+func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64, hash []byte) (ObjectInfo, error) {
 	if ctx == nil {
 		return ObjectInfo{}, errors.New("context cannot be nil")
 	}
@@ -63,7 +65,6 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader,  size int64
 		u.PartSize = s.client.Config.MultipartPartSize
 		u.Concurrency = s.client.Config.MultipartConcurrency
 	})
-
 
 	_, err := uploader.Upload(ctx, &s3client.PutObjectInput{
 		Bucket:        aws.String(s.client.Bucket),

@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,21 +17,10 @@ type UploadSessionRepo struct {
 	db *pgxpool.Pool
 }
 
-type uploadObservation struct {
-	Generation int64
-	Size       int64
-	SHA256     []byte
-	MtimeNS    int64
-	CtimeNS    int64
+func NewUploadSessionRepo(db *pgxpool.Pool) *UploadSessionRepo {
+	return &UploadSessionRepo{db: db}
 }
 
-func sameObservation(a, b uploadObservation) bool {
-	return a.Generation == b.Generation &&
-		a.Size == b.Size &&
-		a.MtimeNS == b.MtimeNS &&
-		a.CtimeNS == b.CtimeNS &&
-		bytes.Equal(a.SHA256, b.SHA256)
-}
 
 func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUploadRequest, now time.Time, sessionTTL time.Duration) (ingestion.InitUploadResult, error) {
 	var result ingestion.InitUploadResult
@@ -134,7 +122,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 		return result, fmt.Errorf("load latest observation generation: %w", err)
 	}
 
-	incoming := uploadObservation{
+	incoming := repository.UploadObservation{
 		Generation: req.ObservationGeneration,
 		Size:       req.ExpectedSize,
 		SHA256:     req.ExpectedSHA256,
@@ -156,7 +144,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 
 	// Check the ingestion version table if the file with its relative path and
 	// generation already exist
-	var committed uploadObservation
+	var committed repository.UploadObservation
 	var committedVersionID string
 
 	err = tx.QueryRow(ctx, `
@@ -184,7 +172,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 		// Since the generation was found in the ingested version, we must
 		// check if all the file characteristics are the same, if any change
 		// we throw conflit error, because at least must be higher generation
-		if !sameObservation(committed, incoming) {
+		if !repository.SameUploadObservation(committed, incoming) {
 			return result, ingestion.ErrUploadObservationConflict
 		}
 
@@ -213,7 +201,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 
 	if err == nil {
 
-		sessionObservation := uploadObservation{
+		sessionObservation := repository.UploadObservation{
 			Generation: exactSession.ObservationGeneration,
 			Size:       exactSession.ExpectedSize,
 			SHA256:     exactSession.ExpectedSHA256,
@@ -224,7 +212,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 		// Since the generation was found in the upload session, we must
 		// check if all the file characteristics are the same, if any change
 		// we throw conflit error.
-		if !sameObservation(sessionObservation, incoming) {
+		if !repository.SameUploadObservation(sessionObservation, incoming) {
 			return result, ingestion.ErrUploadObservationConflict
 		}
 
@@ -395,7 +383,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 			if err != nil {
 				return result, fmt.Errorf("expire previous upload: %w", err)
 			}
-		} else if bytes.Equal(active.ExpectedSHA256, incoming.SHA256) &&
+		} else if repository.BytesEqual(active.ExpectedSHA256, incoming.SHA256) &&
 			active.ExpectedSize == incoming.Size {
 			// Same bytes, newer observation. Keep the session, staging key,
 			// and durable offset; update only the observation and lease.
@@ -518,8 +506,8 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 }
 
 func (r *UploadSessionRepo) GetForUpload(ctx context.Context, params ingestion.GetUploadSessionParams) (ingestion.UploadSession, error) {
-	if params.AgentID == "" || params.SessionID == "" {
-		return ingestion.UploadSession{}, ingestion.ErrUploadSessionNotFound
+	if err := repository.ValidateUploadSessionIdentity(params.AgentID, params.SessionID); err != nil {
+		return ingestion.UploadSession{}, err
 	}
 
 	session, err := scanUploadSession(r.db.QueryRow(ctx, `
@@ -559,12 +547,8 @@ func (r *UploadSessionRepo) GetForUpload(ctx context.Context, params ingestion.G
 }
 
 func (r *UploadSessionRepo) AdvanceOffset(ctx context.Context, params ingestion.AdvanceUploadOffsetParams, now time.Time) error {
-	if params.AgentID == "" || params.SessionID == "" {
-		return ingestion.ErrUploadSessionNotFound
-	}
-
-	if params.ExpectedOffset < 0 || params.NewOffset <= params.ExpectedOffset {
-		return ingestion.ErrInvalidUploadOffset
+	if err := repository.ValidateAdvanceUploadOffsetParams(params); err != nil {
+		return err
 	}
 
 	// This is the actual CAS operation.
@@ -739,5 +723,3 @@ func scanUploadSession(row pgx.Row) (ingestion.UploadSession, error) {
 	s.State = ingestion.UploadState(state)
 	return s, nil
 }
-
-var _ repository.UploadSessionRepository = (*UploadSessionRepo)(nil)

@@ -1,4 +1,4 @@
-package upload_finalize
+package uploadfinalize
 
 import (
 	"context"

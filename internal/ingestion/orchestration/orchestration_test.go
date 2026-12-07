@@ -1,4 +1,4 @@
-package ingestion_orchestration
+package orchestration
 
 import (
 	"context"
@@ -6,9 +6,10 @@ import (
 	"io"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
-	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_commit"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/uploadcommit"
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
@@ -33,6 +34,11 @@ type stagedUploadRepo struct {
 	mu          sync.Mutex
 }
 
+// RecordPromotionFailure implements [upload_commit.stagedUploadRepository].
+func (r *stagedUploadRepo) RecordPromotionFailure(ctx context.Context, params ingestion.RecordPromotionFailureParams, now time.Time) error {
+	panic("unimplemented")
+}
+
 func (r *stagedUploadRepo) GetForUpload(
 	context.Context,
 	ingestion.GetUploadSessionParams,
@@ -40,7 +46,7 @@ func (r *stagedUploadRepo) GetForUpload(
 	return r.session, nil
 }
 
-func (*stagedUploadRepo) ListStaged(context.Context, int) ([]ingestion.UploadSession, error) {
+func (*stagedUploadRepo) ListStaged(context.Context, time.Time, int) ([]ingestion.UploadSession, error) {
 	return nil, nil
 }
 
@@ -129,7 +135,7 @@ func TestFinalizeUploadPromotesStagedSession(t *testing.T) {
 		t.Fatalf("close staged file: %v", err)
 	}
 
-	committer, err := upload_commit.NewUploadCommitService(
+	committer, err := uploadcommit.NewUploadCommitService(
 		context.Background(),
 		repo,
 		repo,
@@ -137,7 +143,7 @@ func TestFinalizeUploadPromotesStagedSession(t *testing.T) {
 		testObjectStore{},
 		1,
 		1,
-		upload_commit.SchedulerConfig{
+		uploadcommit.SchedulerConfig{
 			BatchSize:     1,
 			ScanInterval:  1,
 			RetryInterval: 1,

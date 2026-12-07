@@ -15,6 +15,7 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/google/uuid"
 )
 
@@ -22,7 +23,7 @@ func createAgentConfigTestAgent(
 	t *testing.T,
 	shrepo *SharedRepoForDBBackends,
 	ctx context.Context,
-	repos *repository.Repositories,
+	repos *factory.Repositories,
 ) string {
 	t.Helper()
 
@@ -67,7 +68,7 @@ func assertConfigName(t *testing.T, config management.AgentConfig, expected stri
 	}
 }
 
-func assertAppliedRevision(t *testing.T, ctx context.Context, repo *repository.Repositories, agentID string, expected int64) {
+func assertAppliedRevision(t *testing.T, ctx context.Context, repo *factory.Repositories, agentID string, expected int64) {
 	t.Helper()
 
 	var got int64

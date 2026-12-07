@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 )
 
 type SharedRepoForDBBackends struct {
-	Repos *repository.Repositories
+	Repos *factory.Repositories
 	// This is for cleanup func or some queries need but are not in the repo
 	DeleteSeededAgent         func(ctx context.Context, id string) error
 	DeleteUploadTestAgentData func(ctx context.Context, agentID string) error
@@ -61,5 +61,8 @@ func RunAllTest(t *testing.T, sharedDBRepo func(t *testing.T) *SharedRepoForDBBa
 
 	t.Run("IngestedVersions", func(t *testing.T) {
 		runIngestedVersionSuite(t, sharedDBRepo)
+	})
+	t.Run("UploadCommitFailure", func(t *testing.T) {
+		runCommitFailureSuite(t, sharedDBRepo)
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -72,7 +73,11 @@ func (i *AgentService) GetAgentByCredentialHash(ctx context.Context, hash string
 	if ctx.Err() != nil {
 		return Agent{}, ctx.Err()
 	}
-	return i.GetAgentByCredentialHash(ctx, hash)
+	rawBytes, err := hex.DecodeString(hash)
+	if err != nil {
+		return Agent{}, fmt.Errorf("hash conversion: %w", err)
+	}
+	return i.agents.GetByCredentialHash(ctx, rawBytes)
 }
 
 func (i *AgentService) Rotate(ctx context.Context, agentID string) (string, error) {

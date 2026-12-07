@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -14,7 +15,12 @@ type SourceRepo struct {
 	db *pgxpool.Pool
 }
 
-func (r *SourceRepo) Create(ctx context.Context, params repository.CreateSourceParams) error {
+
+func NewSourceRepo(db *pgxpool.Pool) *SourceRepo {
+	return &SourceRepo{db: db}
+}
+
+func (r *SourceRepo) Create(ctx context.Context, params agent.CreateSourceParams) error {
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO sources (id, agent_id, name, root_path_label, scan_interval_sec, max_file_bytes)
 		VALUES ($1, $2, $3, $4, $5, $6)
@@ -33,8 +39,8 @@ func (r *SourceRepo) Create(ctx context.Context, params repository.CreateSourceP
 	return nil
 }
 
-func (r *SourceRepo) GetByID(ctx context.Context, id string) (repository.Source, error) {
-	var source repository.Source
+func (r *SourceRepo) GetByID(ctx context.Context, id string) (agent.Source, error) {
+	var source agent.Source
 
 	err := r.db.QueryRow(ctx, `
 		SELECT id, agent_id, name, root_path_label,
@@ -53,16 +59,16 @@ func (r *SourceRepo) GetByID(ctx context.Context, id string) (repository.Source,
 		&source.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return repository.Source{}, repository.ErrNotFound
+		return agent.Source{}, repository.ErrNotFound
 	}
 	if err != nil {
-		return repository.Source{}, fmt.Errorf("get source: %w", err)
+		return agent.Source{}, fmt.Errorf("get source: %w", err)
 	}
 
 	return source, nil
 }
 
-func (r *SourceRepo) ListByAgent(ctx context.Context, agentID string) ([]repository.Source, error) {
+func (r *SourceRepo) ListByAgent(ctx context.Context, agentID string) ([]agent.Source, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT id, agent_id, name, root_path_label,
 		       enabled, scan_interval_sec, max_file_bytes, created_at, updated_at
@@ -75,10 +81,10 @@ func (r *SourceRepo) ListByAgent(ctx context.Context, agentID string) ([]reposit
 	}
 	defer rows.Close()
 
-	sources := make([]repository.Source, 0)
+	sources := make([]agent.Source, 0)
 
 	for rows.Next() {
-		var source repository.Source
+		var source agent.Source
 
 		if err := rows.Scan(
 			&source.ID,
@@ -116,5 +122,3 @@ func (r *SourceRepo) ToggleEnabled(ctx context.Context, id string, enabled bool)
 
 	return affectedOne(result, "set source enabled")
 }
-
-var _ repository.SourceRepository = (*SourceRepo)(nil)

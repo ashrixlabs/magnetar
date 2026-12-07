@@ -12,6 +12,38 @@ import (
 
 func runUploadFinalizationSuite(t *testing.T, sharedDBRepo func(t *testing.T) *SharedRepoForDBBackends) {
 	t.Helper()
+	t.Run("RejectInvalidParams", func(t *testing.T) {
+		h := sharedDBRepo(t)
+		ctx := context.Background()
+		params := ingestion.MarkUploadStagedParams{
+			AgentID:   "agent",
+			SessionID: "session",
+		}
+		for _, transition := range []struct {
+			name string
+			run  func() error
+		}{
+			{
+				name: "MarkStaged",
+				run: func() error {
+					return h.Repos.UploadSessions.MarkStaged(ctx, params, time.Now().UTC())
+				},
+			},
+			{
+				name: "MarkRejected",
+				run: func() error {
+					return h.Repos.UploadSessions.MarkRejected(ctx, params, time.Now().UTC())
+				},
+			},
+		} {
+			t.Run(transition.name, func(t *testing.T) {
+				if err := transition.run(); !errors.Is(err, ingestion.ErrInvalidUploadRequest) {
+					t.Fatalf("error = %v, want ErrInvalidUploadRequest", err)
+				}
+			})
+		}
+	})
+
 	t.Run("MarkStaged", func(t *testing.T) {
 		h := sharedDBRepo(t)
 		ctx := context.Background()

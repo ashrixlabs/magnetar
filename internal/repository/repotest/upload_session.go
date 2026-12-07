@@ -12,7 +12,7 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
-	"github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/google/uuid"
 )
 
@@ -58,7 +58,7 @@ func newUploadTestFixture(
 
 	sourceID := uuid.New().String()
 
-	err = repos.Sources.Create(ctx, repository.CreateSourceParams{
+	err = repos.Sources.Create(ctx, agent.CreateSourceParams{
 		ID:              sourceID,
 		AgentID:         agentID,
 		Name:            "upload-test-source",
@@ -76,7 +76,7 @@ func newUploadTestFixture(
 	}
 }
 
-func createUploadTestSession(t *testing.T, repos *repository.Repositories, f *uploadTestFixture) ingestion.UploadSession {
+func createUploadTestSession(t *testing.T, repos *factory.Repositories, f *uploadTestFixture) ingestion.UploadSession {
 	t.Helper()
 
 	now := time.Now().UTC()

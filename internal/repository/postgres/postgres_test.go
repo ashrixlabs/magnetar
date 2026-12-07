@@ -1,4 +1,4 @@
-package postgres
+package postgres_test
 
 import (
 	"context"
@@ -8,14 +8,10 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/database"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
+	"github.com/ashrixlabs/magnetar/internal/repository/postgres"
 	"github.com/ashrixlabs/magnetar/internal/repository/repotest"
 )
-
-func TestNewRepositories_RejectsNilDB(t *testing.T) {
-	if _, err := NewRepositories(nil); err == nil {
-		t.Fatal("expected error for nil database")
-	}
-}
 
 func TestPostgresRepositories_Compliance(t *testing.T) {
 	repotest.RunAllTest(t, func(t *testing.T) *repotest.SharedRepoForDBBackends {
@@ -50,13 +46,15 @@ func TestPostgresRepositories_Compliance(t *testing.T) {
 			db.Close()
 		})
 
-		repos, err := NewRepositories(db)
-		if err != nil {
-			t.Fatalf("NewRepositories: %v", err)
-		}
-
 		return &repotest.SharedRepoForDBBackends{
-			Repos: repos,
+			Repos: &factory.Repositories{
+				Agents:         postgres.NewAgentRepo(db),
+				AgentConfigs:   postgres.NewAgentConfigRepo(db),
+				Sources:        postgres.NewSourceRepo(db),
+				UploadSessions: postgres.NewUploadSessionRepo(db),
+				ContentObjects: postgres.NewContentObjectRepo(db),
+				Versions:       postgres.NewIngestedVersionRepo(db),
+			},
 
 			DeleteSeededAgent: func(ctx context.Context, id string) error {
 				_, err := db.Exec(

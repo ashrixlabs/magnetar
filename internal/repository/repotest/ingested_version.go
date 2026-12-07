@@ -74,7 +74,7 @@ func runIngestedVersionSuite(
 		h := sharedRepo(t)
 		data := newIngestedVersionTestData(t, h, ingestion.UploadStateStaged)
 
-		uploads, err := h.Repos.UploadSessions.ListStaged(context.Background(), 10)
+		uploads, err := h.Repos.UploadSessions.ListStaged(context.Background(), time.Now(), 10)
 		if err != nil {
 			t.Fatalf("ListStaged: %v", err)
 		}
@@ -99,7 +99,7 @@ func runIngestedVersionSuite(
 
 	t.Run("ListStagedRejectsInvalidLimit", func(t *testing.T) {
 		h := sharedRepo(t)
-		if _, err := h.Repos.UploadSessions.ListStaged(context.Background(), 0); err == nil {
+		if _, err := h.Repos.UploadSessions.ListStaged(context.Background(), time.Now(), 0); err == nil {
 			t.Fatal("expected invalid limit error")
 		}
 	})

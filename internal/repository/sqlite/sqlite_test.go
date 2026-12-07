@@ -1,4 +1,4 @@
-package sqlite
+package sqlite_test
 
 import (
 	"context"
@@ -8,14 +8,10 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/database"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/ashrixlabs/magnetar/internal/repository/repotest"
+	"github.com/ashrixlabs/magnetar/internal/repository/sqlite"
 )
-
-func TestNewRepositories_RejectsNilDB(t *testing.T) {
-	if _, err := NewRepositories(nil); err == nil {
-		t.Fatal("expected error for nil database")
-	}
-}
 
 func TestSQLiteRepositories_Compliance(t *testing.T) {
 	repotest.RunAllTest(t, func(t *testing.T) *repotest.SharedRepoForDBBackends {
@@ -37,13 +33,15 @@ func TestSQLiteRepositories_Compliance(t *testing.T) {
 			t.Fatalf("migrate sqlite: %v", err)
 		}
 
-		repos, err := NewRepositories(db)
-		if err != nil {
-			t.Fatalf("NewRepositories: %v", err)
-		}
-
 		return &repotest.SharedRepoForDBBackends{
-			Repos: repos,
+			Repos: &factory.Repositories{
+				Agents:         sqlite.NewAgentRepo(db),
+				AgentConfigs:   sqlite.NewAgentConfigRepo(db),
+				Sources:        sqlite.NewSourceRepo(db),
+				UploadSessions: sqlite.NewUploadSessionRepo(db),
+				ContentObjects: sqlite.NewContentObjectRepo(db),
+				Versions:       sqlite.NewIngestedVersionRepo(db),
+			},
 			DeleteSeededAgent: func(ctx context.Context, id string) error {
 				_, err := db.ExecContext(
 					ctx,
@@ -194,7 +192,7 @@ func TestSQLiteRepositories_Compliance(t *testing.T) {
 					UPDATE upload_sessions
 					SET expires_at = $1
 					WHERE id = $2
-				`, formatTime(expiryDate), id)
+				`, expiryDate, id)
 				if err != nil {
 					t.Fatalf("expire test session: %v", err)
 				}

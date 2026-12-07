@@ -1,19 +1,19 @@
 package postgres
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/jackc/pgx/v5"
 )
 
 func (r *UploadSessionRepo) MarkStaged(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error {
-	if params.AgentID == "" || params.SessionID == "" || len(params.ExpectedSHA256) != 32 {
-		return ingestion.ErrInvalidUploadRequest
+	if err := repository.ValidateMarkUploadStagedParams(params); err != nil {
+		return err
 	}
 	const query = `
 		UPDATE upload_sessions
@@ -37,8 +37,8 @@ func (r *UploadSessionRepo) MarkStaged(ctx context.Context, params ingestion.Mar
 }
 
 func (r *UploadSessionRepo) MarkRejected(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error {
-	if params.AgentID == "" || params.SessionID == "" || len(params.ExpectedSHA256) != 32 {
-		return ingestion.ErrInvalidUploadRequest
+	if err := repository.ValidateMarkUploadStagedParams(params); err != nil {
+		return err
 	}
 	const query = `
 		UPDATE upload_sessions
@@ -74,20 +74,16 @@ func (r *UploadSessionRepo) classifyFinalizationMiss(ctx context.Context, params
 	if err != nil {
 		return fmt.Errorf("inspect upload after finalization transition miss: %w", err)
 	}
-	if !bytes.Equal(digest, params.ExpectedSHA256) {
-		return ingestion.ErrUploadObservationConflict
-	}
-	if durable != expected {
-		return ingestion.ErrUploadIncomplete
-	}
-	if state == string(target) {
-		return nil
-	}
-	if state != string(ingestion.UploadStateUploading) {
-		return ingestion.ErrUploadSessionNotActive
-	}
-	if target == ingestion.UploadStateStaged && !expiresAt.After(now) {
-		return ingestion.ErrUploadSessionExpired
-	}
-	return ingestion.ErrUploadSessionNotActive
+	return repository.ClassifyUploadFinalizationTransition(
+		repository.UploadFinalizationState{
+			State:          ingestion.UploadState(state),
+			ExpectedSize:   expected,
+			DurableOffset:  durable,
+			ExpectedSHA256: digest,
+			ExpiresAt:      expiresAt,
+		},
+		target,
+		params.ExpectedSHA256,
+		now,
+	)
 }

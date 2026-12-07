@@ -1,4 +1,4 @@
-package upload_chunk
+package uploadchunk
 
 import (
 	"context"

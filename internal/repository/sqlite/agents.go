@@ -17,6 +17,11 @@ type AgentRepo struct {
 	writeMu *sync.Mutex
 }
 
+func NewAgentRepo(db *sql.DB) *AgentRepo {
+	return &AgentRepo{db: db}
+}
+
+
 func (r *AgentRepo) Create(ctx context.Context, params agentSvc.CreateAgentParams, credentialHash []byte) error {
 	now := formatTime(time.Now())
 
@@ -180,5 +185,3 @@ func (r *AgentRepo) RotateCredential(ctx context.Context, params agentSvc.Rotate
 
 	return affectedOne(result, "rotate agent credential")
 }
-
-var _ repository.AgentRepository = (*AgentRepo)(nil)

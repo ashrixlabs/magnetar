@@ -1,4 +1,4 @@
-package upload_commit
+package uploadcommit
 
 import (
 	"bytes"
@@ -26,12 +26,17 @@ type fakeCommitRepo struct {
 	commitCalls int
 }
 
+// RecordPromotionFailure implements [stagedUploadRepository].
+func (r *fakeCommitRepo) RecordPromotionFailure(ctx context.Context, params RecordPromotionFailureParams, now time.Time) error {
+	return nil
+}
+
 // ListByPath implements [IngestedVersionRepository].
 func (r *fakeCommitRepo) ListByPath(ctx context.Context, sourceID string, relativePath string, limit int) ([]IngestedVersion, error) {
 	return nil, nil
 }
 
-func (r *fakeCommitRepo) ListStaged(context.Context, int) ([]UploadSession, error) {
+func (r *fakeCommitRepo) ListStaged(context.Context, time.Time, int) ([]UploadSession, error) {
 	return nil, nil
 }
 

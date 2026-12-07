@@ -1,4 +1,4 @@
-package upload_chunk
+package uploadchunk
 
 import (
 	"bytes"
@@ -154,10 +154,6 @@ func (s *UploadChunkService) UploadChunk(ctx context.Context, params ingestion.U
 
 	growth := endOffset - oldSize
 	growth = max(growth, 0)
-	reservation, err := s.admission.ReserveStaging(s.quota, growth)
-	if err != nil {
-		return ingestion.UploadChunkResult{}, err
-	}
 
 	// A previous process may have written and synced bytes but crashed
 	// before committing the offset. Those bytes are an uncommitted tail.
@@ -181,6 +177,7 @@ func (s *UploadChunkService) UploadChunk(ctx context.Context, params ingestion.U
 				return ingestion.UploadChunkResult{}, err
 			}
 		}
+		oldSize = session.DurableOffset
 	}
 
 	endOffset = params.Offset + chunkSize
@@ -224,6 +221,23 @@ func (s *UploadChunkService) UploadChunk(ctx context.Context, params ingestion.U
 		return ingestion.UploadChunkResult{}, err
 	}
 
+	reservation, err := s.admission.ReserveStaging(s.quota, growth)
+	if err != nil {
+		return ingestion.UploadChunkResult{}, err
+	}
+	settled := false
+
+	defer func() {
+		if settled {
+			return
+		}
+		// Unknown outcome: reconcile from the  file size if we can.
+		// If stat fails, keep the reservation(conservative; recovery recomputes)
+		if info, err := file.Stat(); err != nil {
+			_ = reservation.Finish(max(info.Size()-oldSize, 0))
+		}
+	}()
+
 	n, err := file.WriteAt(data, params.Offset)
 	if err != nil {
 		return ingestion.UploadChunkResult{}, fmt.Errorf("write staging chunk: %w", err)
@@ -250,6 +264,8 @@ func (s *UploadChunkService) UploadChunk(ctx context.Context, params ingestion.U
 	if err := reservation.Finish(actualGrowth); err != nil {
 		return ingestion.UploadChunkResult{}, err
 	}
+
+	settled = true
 
 	// If cancellation happens after Sync but before this CAS, the file
 	// may contain an uncommitted tail. The next request or recovery pass

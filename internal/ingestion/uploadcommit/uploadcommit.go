@@ -1,4 +1,4 @@
-package upload_commit
+package uploadcommit
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -18,6 +20,13 @@ type SchedulerConfig struct {
 	BatchSize     int
 	ScanInterval  time.Duration
 	RetryInterval time.Duration
+
+	// Zero values use defaults (5s and 1h).
+	FailureBackoffBase time.Duration
+	FailureBackoffMax  time.Duration
+
+	// Nil discards logs.
+	Logger *slog.Logger
 }
 
 type ObjectStore interface {
@@ -26,7 +35,8 @@ type ObjectStore interface {
 }
 
 type stagedUploadRepository interface {
-	ListStaged(ctx context.Context, limit int) ([]ingestion.UploadSession, error)
+	ListStaged(ctx context.Context, now time.Time, limit int) ([]ingestion.UploadSession, error)
+	RecordPromotionFailure(ctx context.Context, params ingestion.RecordPromotionFailureParams, now time.Time) error
 }
 
 type CommitJob struct {
@@ -55,6 +65,11 @@ type UploadCommitService struct {
 
 	workers sync.WaitGroup
 	close   sync.Once
+
+	logger             *slog.Logger
+	now                func() time.Time
+	scanBackoffInitial time.Duration
+	scanBackoffMax     time.Duration
 }
 
 func NewUploadCommitService(
@@ -99,17 +114,36 @@ func NewUploadCommitService(
 		return nil, errors.New("promotion retry interval must be positive")
 	}
 
+	if config.FailureBackoffBase <= 0 {
+		config.FailureBackoffBase = defaultFailureBackoffBase
+	}
+	if config.FailureBackoffMax <= 0 {
+		config.FailureBackoffMax = defaultFailureBackoffMax
+	}
+	if config.FailureBackoffMax < config.FailureBackoffBase {
+		return nil, errors.New("promotion failure backoff max is below base")
+	}
+	logger := config.Logger
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+
 	ctx, cancel := context.WithCancel(ctx)
 
 	s := &UploadCommitService{
-		versionRepo:       repo,
-		uploadSessionRepo: uploadRepo,
-		stagingStorage:    staging,
-		objectStore:       objects,
-		jobs:              make(chan *CommitJob, queueSize),
-		ctx:               ctx,
-		cancel:            cancel,
-		inFlight:          make(map[string]*CommitJob),
+		versionRepo:        repo,
+		uploadSessionRepo:  uploadRepo,
+		stagingStorage:     staging,
+		objectStore:        objects,
+		jobs:               make(chan *CommitJob, queueSize),
+		ctx:                ctx,
+		cancel:             cancel,
+		inFlight:           make(map[string]*CommitJob),
+		config:             config,
+		logger:             logger,
+		now:                func() time.Time { return time.Now().UTC() },
+		scanBackoffInitial: defaultScanBackoffInitial,
+		scanBackoffMax:     defaultScanBackoffMax,
 	}
 
 	for i := 0; i < workerCount; i++ {
@@ -176,13 +210,38 @@ func (s *UploadCommitService) Commit(ctx context.Context, upload ingestion.Uploa
 
 func (s *UploadCommitService) runWorker() {
 	for job := range s.jobs {
-		err := s.promote(s.ctx, job.upload)
+		err := s.promoteWithRecover(job.upload)
+		if err != nil {
+			// Record BEFORE leaving inFlight so a scan cannot resubmit the
+			// session before its next_retry_at is stored.
+			s.recordFailure(job.upload, err)
+		}
+
 		s.mu.Lock()
 		job.err = err
 		delete(s.inFlight, job.upload.ID)
 		close(job.done)
 		s.mu.Unlock()
 	}
+}
+
+// promoteWithRecover runs promote and converts a panic into a transient error, so a
+// bug in one session cannot crash the process or kill a worker goroutine.
+func (s *UploadCommitService) promoteWithRecover(upload ingestion.UploadSession) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.logger.Error("promotion panicked",
+				"session_id", upload.ID,
+				"panic", fmt.Sprint(r),
+				"stack", string(debug.Stack()),
+			)
+			err = &promotionError{
+				code: CodePromotionPanic,
+				err:  fmt.Errorf("promotion panicked: %v", r),
+			}
+		}
+	}()
+	return s.promote(s.ctx, upload)
 }
 
 func (s *UploadCommitService) Close() {
@@ -204,6 +263,9 @@ func (s *UploadCommitService) promote(ctx context.Context, upload ingestion.Uplo
 
 	file, err := s.stagingStorage.Open(upload.ID)
 	if err != nil {
+		if isStagingMissing(err) {
+			return permanentError(CodeStagingMissing, fmt.Errorf("open staging file: %w", err))
+		}
 		return fmt.Errorf("open staging file: %w", err)
 	}
 	defer file.Close()
@@ -214,7 +276,7 @@ func (s *UploadCommitService) promote(ctx context.Context, upload ingestion.Uplo
 	}
 
 	if info.Size() != upload.ExpectedSize {
-		return fmt.Errorf("staging size mismatch: expected %d, got %d", upload.ExpectedSize, info.Size())
+		return permanentError(CodeStagingSizeMismatch, fmt.Errorf("staging size mismatch: expected %d, got %d", upload.ExpectedSize, info.Size()))
 	}
 
 	reader := io.NewSectionReader(file, 0, upload.ExpectedSize)
@@ -228,10 +290,7 @@ func (s *UploadCommitService) promote(ctx context.Context, upload ingestion.Uplo
 	actualHash := hash.Sum(nil)
 
 	if !equalBytes(actualHash, upload.ExpectedSHA256) {
-		return fmt.Errorf(
-			"staging SHA-256 mismatch for session %s",
-			upload.ID,
-		)
+		return permanentError(CodeStagingHashMismatch, fmt.Errorf("staging SHA-256 mismatch for session %s", upload.ID))
 	}
 
 	objectKey, err := s3.ObjectKey(actualHash)
@@ -260,10 +319,6 @@ func (s *UploadCommitService) promote(ctx context.Context, upload ingestion.Uplo
 			upload.ExpectedSHA256,
 		); err != nil {
 			return fmt.Errorf("upload content object: %w", err)
-		}
-
-		if err != nil {
-			return fmt.Errorf("verify uploaded object: %w", err)
 		}
 	}
 

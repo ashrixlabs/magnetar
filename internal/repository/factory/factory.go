@@ -8,13 +8,39 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/config"
 	"github.com/ashrixlabs/magnetar/internal/database"
-	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/ashrixlabs/magnetar/internal/repository/postgres"
 	"github.com/ashrixlabs/magnetar/internal/repository/sqlite"
 )
 
+// Compile time checks: both postgres and sqlite
+
+var (
+	_ AgentRepository           = (*postgres.AgentRepo)(nil)
+	_ AgentRepository           = (*sqlite.AgentRepo)(nil)
+	_ AgentConfigRepository     = (*postgres.AgentConfigRepo)(nil)
+	_ AgentConfigRepository     = (*sqlite.AgentConfigRepo)(nil)
+	_ SourceRepository          = (*postgres.SourceRepo)(nil)
+	_ SourceRepository          = (*sqlite.SourceRepo)(nil)
+	_ UploadSessionRepository   = (*postgres.UploadSessionRepo)(nil)
+	_ UploadSessionRepository   = (*sqlite.UploadSessionRepo)(nil)
+	_ ContentObjectRepository   = (*postgres.ContentObjectRepo)(nil)
+	_ ContentObjectRepository   = (*sqlite.ContentObjectRepo)(nil)
+	_ IngestedVersionRepository = (*postgres.IngestedVersionRepo)(nil)
+	_ IngestedVersionRepository = (*sqlite.IngestedVersionRepo)(nil)
+)
+
+// Repositories aggregates all repository interfaces required by server services.
+type Repositories struct {
+	Agents         AgentRepository
+	AgentConfigs   AgentConfigRepository
+	Sources        SourceRepository
+	UploadSessions UploadSessionRepository
+	ContentObjects ContentObjectRepository
+	Versions       IngestedVersionRepository
+}
+
 // Open initializes the configured database backend, applies migrations, and constructs repositories.
-func Open(ctx context.Context, cfg config.DatabaseConfig, logger *slog.Logger) (*repository.Repositories, func() error, error) {
+func Open(ctx context.Context, cfg config.DatabaseConfig, logger *slog.Logger) (*Repositories, func() error, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -26,10 +52,13 @@ func Open(ctx context.Context, cfg config.DatabaseConfig, logger *slog.Logger) (
 			return nil, nil, fmt.Errorf("initialize DB/Migration: %w", err)
 		}
 
-		repos, err := postgres.NewRepositories(db)
-		if err != nil {
-			db.Close()
-			return nil, nil, fmt.Errorf("initialize postgres repositories: %w", err)
+		repos := &Repositories{
+			Agents:         postgres.NewAgentRepo(db),
+			AgentConfigs:   postgres.NewAgentConfigRepo(db),
+			Sources:        postgres.NewSourceRepo(db),
+			UploadSessions: postgres.NewUploadSessionRepo(db),
+			ContentObjects: postgres.NewContentObjectRepo(db),
+			Versions:       postgres.NewIngestedVersionRepo(db),
 		}
 
 		if err := repos.Validate(); err != nil {
@@ -48,10 +77,13 @@ func Open(ctx context.Context, cfg config.DatabaseConfig, logger *slog.Logger) (
 			return nil, nil, fmt.Errorf("initialize SQLite/Migration: %w", err)
 		}
 
-		repos, err := sqlite.NewRepositories(db)
-		if err != nil {
-			_ = db.Close()
-			return nil, nil, fmt.Errorf("initialize sqlite repositories: %w", err)
+		repos := &Repositories{
+			Agents:         sqlite.NewAgentRepo(db),
+			AgentConfigs:   sqlite.NewAgentConfigRepo(db),
+			Sources:        sqlite.NewSourceRepo(db),
+			UploadSessions: sqlite.NewUploadSessionRepo(db),
+			ContentObjects: sqlite.NewContentObjectRepo(db),
+			Versions:       sqlite.NewIngestedVersionRepo(db),
 		}
 
 		if err := repos.Validate(); err != nil {

@@ -552,7 +552,6 @@ func TestFilesystem_Close(t *testing.T) {
 	}
 }
 
-
 func TestFilesystem_TotalSize(t *testing.T) {
 	root := t.TempDir()
 
@@ -780,8 +779,6 @@ func TestFilesystem_StorageCloseConcurrentWithCreate(t *testing.T) {
 
 	wg.Wait()
 }
-
-
 
 func TestValidateSessionID(t *testing.T) {
 	tests := []struct {

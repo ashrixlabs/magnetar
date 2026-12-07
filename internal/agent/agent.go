@@ -55,6 +55,28 @@ type Agent struct {
 	UpdatedAt           time.Time
 }
 
+
+type CreateSourceParams struct {
+	ID              string
+	AgentID         string
+	Name            string
+	RootPathLabel   string
+	ScanIntervalSec int32
+	MaxFileBytes    int64
+}
+
+type Source struct {
+	ID              string
+	AgentID         string
+	Name            string
+	RootPathLabel   string
+	Enabled         bool
+	ScanIntervalSec int32
+	MaxFileBytes    int64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
 type AgentRepository interface {
 	Create(ctx context.Context, params CreateAgentParams, credentialHash []byte) error
 	GetByID(ctx context.Context, id string) (Agent, error)

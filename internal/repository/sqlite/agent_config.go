@@ -19,6 +19,10 @@ type AgentConfigRepo struct {
 	writeMu *sync.Mutex
 }
 
+func NewAgentConfigRepo(db *sql.DB) *AgentConfigRepo {
+	return &AgentConfigRepo{db: db}
+}
+
 func wrapNotFound(operation string, err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%s: %w", operation, errors.Join(repository.ErrNotFound, err))
@@ -305,5 +309,3 @@ func (r *AgentConfigRepo) UpdateAppliedRevision(ctx context.Context, agentID str
 		return nil
 	})
 }
-
-var _ repository.AgentConfigRepository = (*AgentConfigRepo)(nil)

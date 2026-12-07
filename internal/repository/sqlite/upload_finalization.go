@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/repository"
 )
 
 func (r *UploadSessionRepo) MarkStaged(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error {
@@ -20,8 +20,8 @@ func (r *UploadSessionRepo) MarkRejected(ctx context.Context, params ingestion.M
 }
 
 func (r *UploadSessionRepo) markFinalizationState(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time, target ingestion.UploadState) error {
-	if params.AgentID == "" || params.SessionID == "" || len(params.ExpectedSHA256) != 32 {
-		return ingestion.ErrInvalidUploadRequest
+	if err := repository.ValidateMarkUploadStagedParams(params); err != nil {
+		return err
 	}
 	err := withWriteTx(ctx, r.db, r.writeMu, func(tx *sql.Tx) error {
 		query := `UPDATE upload_sessions SET state = ?, updated_at = ?`
@@ -57,26 +57,22 @@ func (r *UploadSessionRepo) markFinalizationState(ctx context.Context, params in
 		if err != nil {
 			return fmt.Errorf("inspect upload after finalization transition miss: %w", err)
 		}
-		if !bytes.Equal(digest, params.ExpectedSHA256) {
-			return ingestion.ErrUploadObservationConflict
-		}
-		if durable != expected {
-			return ingestion.ErrUploadIncomplete
-		}
-		if state == string(target) {
-			return nil
-		}
-		if state != string(ingestion.UploadStateUploading) {
-			return ingestion.ErrUploadSessionNotActive
-		}
 		expires, err := parseTime(expiresRaw)
 		if err != nil {
 			return err
 		}
-		if target == ingestion.UploadStateStaged && !expires.After(now) {
-			return ingestion.ErrUploadSessionExpired
-		}
-		return ingestion.ErrUploadSessionNotActive
+		return repository.ClassifyUploadFinalizationTransition(
+			repository.UploadFinalizationState{
+				State:          ingestion.UploadState(state),
+				ExpectedSize:   expected,
+				DurableOffset:  durable,
+				ExpectedSHA256: digest,
+				ExpiresAt:      expires,
+			},
+			target,
+			params.ExpectedSHA256,
+			now,
+		)
 	})
 	if err != nil {
 		return err

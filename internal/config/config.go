@@ -5,8 +5,8 @@ import (
 	"io"
 	"net"
 	"os"
-
 	// "os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,6 +19,7 @@ type Config struct {
 	HTTP       HTTPConfig       `yaml:"http"`
 	Database   DatabaseConfig   `yaml:"database"`
 	Storage    StorageConfig    `yaml:"storage"`
+	Staging    StagingConfig    `yaml:"staging"`
 	Ingestion  IngestionConfig  `yaml:"ingestion"`
 	Agent      AgentConfig      `yaml:"agent"`
 	Background BackgroundConfig `yaml:"background"`
@@ -53,6 +54,10 @@ type StorageConfig struct {
 	UsePathStyle         bool   `yaml:"use_path_style"`
 	MultipartPartSize    int64  `yaml:"multipart_part_size"`
 	MultipartConcurrency int    `yaml:"multipart_concurrency"`
+}
+
+type StagingConfig struct {
+	Directory string `yaml:"directory"`
 }
 
 type IngestionConfig struct {
@@ -148,6 +153,9 @@ func DefaultConfig() Config {
 			UsePathStyle:         false,
 			MultipartPartSize:    16 * 1024 * 1024,
 			MultipartConcurrency: 1,
+		},
+		Staging: StagingConfig{
+			Directory: filepath.Join(os.TempDir(), "magnetar"),
 		},
 		Agent: AgentConfig{
 			CredentialTTL: Duration(2160 * time.Hour),
@@ -259,6 +267,10 @@ func (c Config) Validate() error {
 
 	if strings.TrimSpace(c.Storage.Region) == "" {
 		return fmt.Errorf("storage.region is required")
+	}
+
+	if strings.TrimSpace(c.Staging.Directory) == "" {
+		return fmt.Errorf("staging.directory is required")
 	}
 
 	if (c.Storage.AccessKeyID == "") !=

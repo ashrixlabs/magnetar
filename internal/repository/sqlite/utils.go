@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,23 +13,6 @@ import (
 
 const timeLayout = "2006-01-02T15:04:05.000000000Z"
 
-// NewRepositories constructs a SQLite-backed repository bundle implementing repository interfaces.
-func NewRepositories(db *sql.DB) (*repository.Repositories, error) {
-	if db == nil {
-		return nil, errors.New("database cannot be nil")
-	}
-
-	writeMu := &sync.Mutex{}
-
-	return &repository.Repositories{
-		Agents:         &AgentRepo{db: db, writeMu: writeMu},
-		AgentConfigs:   &AgentConfigRepo{db: db, writeMu: writeMu},
-		Sources:        &SourceRepo{db: db, writeMu: writeMu},
-		UploadSessions: &UploadSessionRepo{db: db, writeMu: writeMu},
-		ContentObjects: &ContentObjectRepo{db: db},
-		Versions:       &IngestedVersionRepo{db: db, writeMu: writeMu},
-	}, nil
-}
 
 func withWriteTx(ctx context.Context, db *sql.DB, mu *sync.Mutex, fn func(*sql.Tx) error) error {
 	if mu != nil {

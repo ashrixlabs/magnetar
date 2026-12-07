@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 )
 
@@ -16,7 +17,11 @@ type SourceRepo struct {
 	writeMu *sync.Mutex
 }
 
-func (r *SourceRepo) Create(ctx context.Context, params repository.CreateSourceParams) error {
+func NewSourceRepo(db *sql.DB) *SourceRepo {
+	return &SourceRepo{db: db}
+}
+
+func (r *SourceRepo) Create(ctx context.Context, params agent.CreateSourceParams) error {
 	now := formatTime(time.Now())
 
 	if r.writeMu != nil {
@@ -46,8 +51,8 @@ func (r *SourceRepo) Create(ctx context.Context, params repository.CreateSourceP
 	return nil
 }
 
-func (r *SourceRepo) GetByID(ctx context.Context, id string) (repository.Source, error) {
-	var source repository.Source
+func (r *SourceRepo) GetByID(ctx context.Context, id string) (agent.Source, error) {
+	var source agent.Source
 	var createdRaw string
 	var updatedRaw string
 
@@ -68,26 +73,26 @@ func (r *SourceRepo) GetByID(ctx context.Context, id string) (repository.Source,
 		&updatedRaw,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return repository.Source{}, repository.ErrNotFound
+		return agent.Source{}, repository.ErrNotFound
 	}
 	if err != nil {
-		return repository.Source{}, fmt.Errorf("get source: %w", err)
+		return agent.Source{}, fmt.Errorf("get source: %w", err)
 	}
 
 	source.CreatedAt, err = parseTime(createdRaw)
 	if err != nil {
-		return repository.Source{}, fmt.Errorf("parse source created_at: %w", err)
+		return agent.Source{}, fmt.Errorf("parse source created_at: %w", err)
 	}
 
 	source.UpdatedAt, err = parseTime(updatedRaw)
 	if err != nil {
-		return repository.Source{}, fmt.Errorf("parse source updated_at: %w", err)
+		return agent.Source{}, fmt.Errorf("parse source updated_at: %w", err)
 	}
 
 	return source, nil
 }
 
-func (r *SourceRepo) ListByAgent(ctx context.Context, agentID string) ([]repository.Source, error) {
+func (r *SourceRepo) ListByAgent(ctx context.Context, agentID string) ([]agent.Source, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, agent_id, name, root_path_label,
 		       enabled, scan_interval_sec, max_file_bytes, created_at, updated_at
@@ -100,10 +105,10 @@ func (r *SourceRepo) ListByAgent(ctx context.Context, agentID string) ([]reposit
 	}
 	defer rows.Close()
 
-	sources := make([]repository.Source, 0)
+	sources := make([]agent.Source, 0)
 
 	for rows.Next() {
-		var source repository.Source
+		var source agent.Source
 		var createdRaw string
 		var updatedRaw string
 
@@ -158,5 +163,3 @@ func (r *SourceRepo) ToggleEnabled(ctx context.Context, id string, enabled bool)
 
 	return affectedOne(result, "set source enabled")
 }
-
-var _ repository.SourceRepository = (*SourceRepo)(nil)

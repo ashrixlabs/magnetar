@@ -41,5 +41,3 @@ func TestObjectKeyRejectsInvalidDigest(t *testing.T) {
 		}
 	}
 }
-
-

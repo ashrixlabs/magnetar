@@ -27,6 +27,10 @@ storage:
   multipart_part_size: 16777216
   multipart_concurrency: 1
 
+staging:
+  # Relative paths are resolved from the server's working directory.
+  directory: "./data/staging"
+
 ingestion:
   max_concurrent_uploads: 10
   max_concurrent_per_agent: 10

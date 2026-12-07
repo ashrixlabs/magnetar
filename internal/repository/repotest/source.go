@@ -6,15 +6,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/google/uuid"
 )
 
-func seedSource(t *testing.T, ctx context.Context, h *SharedRepoForDBBackends, repos *repository.Repositories, agentID string) string {
+func seedSource(t *testing.T, ctx context.Context, h *SharedRepoForDBBackends, repos *factory.Repositories, agentID string) string {
 	t.Helper()
 
 	id := uuid.NewString()
-	err := repos.Sources.Create(ctx, repository.CreateSourceParams{
+	err := repos.Sources.Create(ctx, agent.CreateSourceParams{
 		ID:              id,
 		AgentID:         agentID,
 		Name:            "test-source",
@@ -44,7 +46,7 @@ func runSourceSuite(t *testing.T, newHarness func(t *testing.T) *SharedRepoForDB
 	ctx := context.Background()
 	agentID, _ := seedAgent(t, ctx, h, h.Repos, "src-agent")
 
-	s1 := repository.CreateSourceParams{
+	s1 := agent.CreateSourceParams{
 		ID:              uuid.NewString(),
 		AgentID:         agentID,
 		Name:            "docs",
@@ -52,7 +54,7 @@ func runSourceSuite(t *testing.T, newHarness func(t *testing.T) *SharedRepoForDB
 		ScanIntervalSec: 60,
 		MaxFileBytes:    1024,
 	}
-	s2 := repository.CreateSourceParams{
+	s2 := agent.CreateSourceParams{
 		ID:              uuid.NewString(),
 		AgentID:         agentID,
 		Name:            "logs",

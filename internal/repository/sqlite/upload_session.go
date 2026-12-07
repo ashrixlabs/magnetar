@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -19,21 +18,11 @@ type UploadSessionRepo struct {
 	writeMu *sync.Mutex
 }
 
-type uploadObservation struct {
-	Generation int64
-	Size       int64
-	SHA256     []byte
-	MtimeNS    int64
-	CtimeNS    int64
+func NewUploadSessionRepo(db *sql.DB) *UploadSessionRepo {
+	return &UploadSessionRepo{db: db}
 }
 
-func sameObservation(a, b uploadObservation) bool {
-	return a.Generation == b.Generation &&
-		a.Size == b.Size &&
-		a.MtimeNS == b.MtimeNS &&
-		a.CtimeNS == b.CtimeNS &&
-		bytes.Equal(a.SHA256, b.SHA256)
-}
+
 
 func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUploadRequest, now time.Time, sessionTTL time.Duration) (ingestion.InitUploadResult, error) {
 	var result ingestion.InitUploadResult
@@ -84,7 +73,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 			return fmt.Errorf("load latest observation generation: %w", err)
 		}
 
-		incoming := uploadObservation{
+		incoming := repository.UploadObservation{
 			Generation: req.ObservationGeneration,
 			Size:       req.ExpectedSize,
 			SHA256:     req.ExpectedSHA256,
@@ -97,7 +86,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 		}
 
 		// 4. Check whether this exact generation already exists.
-		var committed uploadObservation
+		var committed repository.UploadObservation
 		var committedVersionID string
 
 		err = tx.QueryRowContext(ctx, `
@@ -122,7 +111,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 		)
 
 		if err == nil {
-			if !sameObservation(committed, incoming) {
+			if !repository.SameUploadObservation(committed, incoming) {
 				return ingestion.ErrUploadObservationConflict
 			}
 
@@ -143,7 +132,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 		}
 
 		if err == nil {
-			sessionObservation := uploadObservation{
+			sessionObservation := repository.UploadObservation{
 				Generation: exactSession.ObservationGeneration,
 				Size:       exactSession.ExpectedSize,
 				SHA256:     exactSession.ExpectedSHA256,
@@ -151,7 +140,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 				CtimeNS:    exactSession.SourceCTimeNs,
 			}
 
-			if !sameObservation(sessionObservation, incoming) {
+			if !repository.SameUploadObservation(sessionObservation, incoming) {
 				return ingestion.ErrUploadObservationConflict
 			}
 
@@ -255,7 +244,7 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 				if err != nil {
 					return fmt.Errorf("expire previous upload: %w", err)
 				}
-			} else if bytes.Equal(active.ExpectedSHA256, incoming.SHA256) &&
+			} else if repository.BytesEqual(active.ExpectedSHA256, incoming.SHA256) &&
 				active.ExpectedSize == incoming.Size {
 				newExpires := now.Add(sessionTTL)
 				_, err = tx.ExecContext(ctx, `
@@ -371,8 +360,8 @@ func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUp
 }
 
 func (r *UploadSessionRepo) GetForUpload(ctx context.Context, params ingestion.GetUploadSessionParams) (ingestion.UploadSession, error) {
-	if params.AgentID == "" || params.SessionID == "" {
-		return ingestion.UploadSession{}, ingestion.ErrUploadSessionNotFound
+	if err := repository.ValidateUploadSessionIdentity(params.AgentID, params.SessionID); err != nil {
+		return ingestion.UploadSession{}, err
 	}
 
 	session, err := scanUploadSession(r.db.QueryRowContext(ctx, `
@@ -408,12 +397,8 @@ func (r *UploadSessionRepo) GetForUpload(ctx context.Context, params ingestion.G
 }
 
 func (r *UploadSessionRepo) AdvanceOffset(ctx context.Context, params ingestion.AdvanceUploadOffsetParams, now time.Time) error {
-	if params.AgentID == "" || params.SessionID == "" {
-		return ingestion.ErrUploadSessionNotFound
-	}
-
-	if params.ExpectedOffset < 0 || params.NewOffset <= params.ExpectedOffset {
-		return ingestion.ErrInvalidUploadOffset
+	if err := repository.ValidateAdvanceUploadOffsetParams(params); err != nil {
+		return err
 	}
 
 	now = now.UTC()
@@ -620,4 +605,3 @@ func scanUploadSession(row *sql.Row) (ingestion.UploadSession, error) {
 	return s, nil
 }
 
-var _ repository.UploadSessionRepository = (*UploadSessionRepo)(nil)

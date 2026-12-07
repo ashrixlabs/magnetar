@@ -3,13 +3,15 @@ package sqlite
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/repository"
 )
 
-func (r *UploadSessionRepo) ListStaged(ctx context.Context,limit int) ([]ingestion.UploadSession, error) {
-	if limit <= 0 {
-		return nil, fmt.Errorf("list staged uploads: limit must be positive")
+func (r *UploadSessionRepo) ListStaged(ctx context.Context, now time.Time, limit int) ([]ingestion.UploadSession, error) {
+	if err := repository.ValidateListStagedLimit(limit); err != nil {
+		return nil, err
 	}
 
 	const query = `
@@ -23,13 +25,15 @@ func (r *UploadSessionRepo) ListStaged(ctx context.Context,limit int) ([]ingesti
 			expected_sha256,
 			source_mtime_ns,
 			source_ctime_ns,
-			staging_key
+			staging_key,
+			retry_count
 		FROM upload_sessions
 		WHERE state = 'STAGED'
+		  AND (next_retry_at IS NULL OR next_retry_at <= ?)
 		ORDER BY created_at ASC, id ASC
 		LIMIT ?
 	`
-		rows, err := r.db.QueryContext(ctx, query, limit)
+	rows, err := r.db.QueryContext(ctx, query, formatTime(now), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list staged uploads: %w", err)
 	}
@@ -51,6 +55,7 @@ func (r *UploadSessionRepo) ListStaged(ctx context.Context,limit int) ([]ingesti
 			&upload.SourceMTimeNs,
 			&upload.SourceCTimeNs,
 			&upload.StagingKey,
+			&upload.RetryCount,
 		); err != nil {
 			return nil, fmt.Errorf("scan staged upload: %w", err)
 		}
@@ -63,5 +68,4 @@ func (r *UploadSessionRepo) ListStaged(ctx context.Context,limit int) ([]ingesti
 	}
 
 	return uploads, nil
-
 }

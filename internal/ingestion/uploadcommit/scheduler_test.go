@@ -1,4 +1,4 @@
-package upload_commit
+package uploadcommit
 
 import (
 	"context"
@@ -18,8 +18,14 @@ type schedulerTestUploadRepo struct {
 	called  chan struct{}
 }
 
+// RecordPromotionFailure implements [stagedUploadRepository].
+func (r *schedulerTestUploadRepo) RecordPromotionFailure(ctx context.Context, params ingestion.RecordPromotionFailureParams, now time.Time) error {
+	panic("unimplemented")
+}
+
 func (r *schedulerTestUploadRepo) ListStaged(
 	_ context.Context,
+	_ time.Time,
 	_ int,
 ) ([]ingestion.UploadSession, error) {
 	r.mu.Lock()
@@ -126,4 +132,96 @@ func TestRunStopsWhenContextIsCancelled(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("scheduler did not stop after cancellation")
 	}
+}
+
+// A repository outage must not stop the scheduler (and thereby the server).
+func TestRunSurvivesTransientListStagedErrors(t *testing.T) {
+	repo := &schedulerTestUploadRepo{
+		err:    errors.New("db down"),
+		called: make(chan struct{}, 64),
+	}
+	svc := newSchedulerTestService(t, repo, 10, 5*time.Millisecond)
+	t.Cleanup(svc.Close)
+
+	// Set before Run starts, to avoid racing the scheduler goroutine.
+	svc.scanBackoffInitial = time.Millisecond
+	svc.scanBackoffMax = 4 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- svc.Run(ctx) }()
+
+	for i := 0; i < 5; i++ {
+		select {
+		case <-repo.called:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("scan %d was not retried after an error", i)
+		}
+	}
+
+	select {
+	case err := <-done:
+		t.Fatalf("Run returned after a transient error: %v", err)
+	default:
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run returned %v on cancellation, want nil", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not stop after cancellation")
+	}
+}
+
+// A panic inside a scan must be contained.
+func TestRunSurvivesScanPanic(t *testing.T) {
+	repo := &panickingStagedRepo{called: make(chan struct{}, 64)}
+	svc := newSchedulerTestService(t, repo, 10, 5*time.Millisecond)
+	t.Cleanup(svc.Close)
+	svc.scanBackoffInitial = time.Millisecond
+	svc.scanBackoffMax = 2 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- svc.Run(ctx) }()
+
+	for i := 0; i < 3; i++ {
+		select {
+		case <-repo.called:
+		case <-time.After(2 * time.Second):
+			t.Fatal("scan was not retried after a panic")
+		}
+	}
+	cancel()
+	<-done
+}
+
+type panickingStagedRepo struct {
+	called chan struct{}
+}
+
+func (r *panickingStagedRepo) ListStaged(
+	_ context.Context,
+	_ time.Time,
+	_ int,
+) ([]ingestion.UploadSession, error) {
+	select {
+	case r.called <- struct{}{}:
+	default:
+	}
+	panic("boom")
+}
+
+func (r *panickingStagedRepo) RecordPromotionFailure(
+	context.Context,
+	ingestion.RecordPromotionFailureParams,
+	time.Time,
+) error {
+	return nil
 }

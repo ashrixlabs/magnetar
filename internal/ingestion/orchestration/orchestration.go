@@ -1,27 +1,25 @@
-package ingestion_orchestration
+package orchestration
 
 import (
 	"context"
 	"fmt"
 	"time"
 
-	// "errors"
-
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
-	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_chunk"
-	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_commit"
-	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_finalize"
-	"github.com/ashrixlabs/magnetar/internal/ingestion/upload_start"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/uploadchunk"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/uploadcommit"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/uploadfinalize"
+	"github.com/ashrixlabs/magnetar/internal/ingestion/uploadstart"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
 type IngestionOrchestrationService struct {
 	uploadRepo  ingestion.UploadRepository
-	starter     *upload_start.UploadStartService
-	chunkWriter *upload_chunk.UploadChunkService
-	finalizer   *upload_finalize.UploadFinalizeService
-	committer   *upload_commit.UploadCommitService
+	starter     *uploadstart.UploadStartService
+	chunkWriter *uploadchunk.UploadChunkService
+	finalizer   *uploadfinalize.UploadFinalizeService
+	committer   *uploadcommit.UploadCommitService
 }
 
 func NewIngestionOrchestrationService(
@@ -34,11 +32,11 @@ func NewIngestionOrchestrationService(
 	maxChunkBytes int,
 	maxConcurrentFinalizations int,
 	finalizationQueueSize int,
-	uploadCommitter *upload_commit.UploadCommitService,
+	uploadCommitter *uploadcommit.UploadCommitService,
 ) (*IngestionOrchestrationService, error) {
 
 	// UPLOAD START
-	uploadStarter, err := upload_start.NewUploadStartService(
+	uploadStarter, err := uploadstart.NewUploadStartService(
 		uploadRepo,
 		uploadSessionTTL,
 	)
@@ -48,7 +46,7 @@ func NewIngestionOrchestrationService(
 	}
 
 	// UPLOAD CHUNK
-	uploadChunkWriter, err := upload_chunk.NewUploadChunkService(
+	uploadChunkWriter, err := uploadchunk.NewUploadChunkService(
 		uploadRepo,
 		admission,
 		stagingStorageQuota,
@@ -60,7 +58,7 @@ func NewIngestionOrchestrationService(
 	}
 
 	// UPLOAD FINALIZER (UPLOAD TO STAGED)
-	finalizer, err := upload_finalize.NewUploadFinalizeService(
+	finalizer, err := uploadfinalize.NewUploadFinalizeService(
 		uploadRepo,
 		stagingStorage,
 		maxConcurrentFinalizations,

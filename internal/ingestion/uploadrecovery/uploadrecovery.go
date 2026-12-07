@@ -1,4 +1,4 @@
-package upload_recovery
+package uploadrecovery
 
 import (
 	"context"
@@ -11,18 +11,10 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
-type RecoverableUpload struct {
-	ID            string
-	AgentID       string
-	State         ingestion.UploadState
-	DurableOffset int64
-	ExpectedSize  int64
-	ExpiresAt     time.Time
-	StagingKey    string
-}
+
 
 type UploadRecoveryRepository interface {
-	ListForRecovery(ctx context.Context) ([]RecoverableUpload, error)
+	ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error)
 
 	// ResetOffsetForRecovery resets durable_offset to zero only if the
 	// session is still UPLOADING and its offset still equals expectedOffset.
@@ -35,7 +27,7 @@ type UploadRecoveryResult struct {
 	ResetOffsets      int
 	TruncatedFiles    int
 	RemovedOrphans    int
-	StagedSessions    []RecoverableUpload
+	StagedSessions    []ingestion.RecoverableUpload
 	TotalStagingBytes int64
 }
 
@@ -70,7 +62,7 @@ func (r *UploadRecovery) Recover(ctx context.Context) (UploadRecoveryResult, err
 
 	result.ScannedSessions = len(sessions)
 
-	byID := make(map[string]RecoverableUpload, len(sessions))
+	byID := make(map[string]ingestion.RecoverableUpload, len(sessions))
 	for _, session := range sessions {
 		if session.ID == "" {
 			return result, errors.New("recovery: database returned empty session ID")
@@ -169,7 +161,7 @@ func (r *UploadRecovery) Recover(ctx context.Context) (UploadRecoveryResult, err
 	return result, nil
 }
 
-func (r *UploadRecovery) recoverUploading(ctx context.Context,session RecoverableUpload) (changed, truncated, reset bool, err error) {
+func (r *UploadRecovery) recoverUploading(ctx context.Context, session ingestion.RecoverableUpload) (changed, truncated, reset bool, err error) {
 	if session.ExpectedSize < 0 || session.DurableOffset < 0 ||
 		session.DurableOffset > session.ExpectedSize {
 		return false, false, false, fmt.Errorf(
@@ -192,7 +184,7 @@ func (r *UploadRecovery) recoverUploading(ctx context.Context,session Recoverabl
 
 		// PostgreSQL claims bytes are durable, but the staging file is gone.
 		// Reset only after establishing that there is no file to preserve.
-		if err := r.repo.ResetOffsetForRecovery(ctx,session.ID,session.DurableOffset,r.now()); err != nil {
+		if err := r.repo.ResetOffsetForRecovery(ctx, session.ID, session.DurableOffset, r.now()); err != nil {
 			return false, false, false, fmt.Errorf(
 				"reset offset after missing staging file: %w",
 				err,
