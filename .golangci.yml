@@ -1,0 +1,29 @@
+version: "2"
+
+linters:
+  enable:
+    # - revive
+    # - errorlint
+    # - gosec
+    # - contextcheck
+    # - rowserrcheck
+    # - sqlclosecheck
+    # - nilerr
+    # - misspell
+    # - copyloopvar
+    # - depguard
+
+    # - govet
+    # - staticcheck
+    # - unused
+    # - gocyclo
+
+    # - errcheck
+    # - ineffassign
+
+formatters:
+  enable:
+    # - gofmt
+    # - goimports
+
+

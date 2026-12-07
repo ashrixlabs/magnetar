@@ -21,7 +21,6 @@ func NewUploadSessionRepo(db *pgxpool.Pool) *UploadSessionRepo {
 	return &UploadSessionRepo{db: db}
 }
 
-
 func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUploadRequest, now time.Time, sessionTTL time.Duration) (ingestion.InitUploadResult, error) {
 	var result ingestion.InitUploadResult
 

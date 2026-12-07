@@ -7,8 +7,11 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/background/cleanup"
+	"github.com/ashrixlabs/magnetar/internal/background/reconciliation"
 	"github.com/ashrixlabs/magnetar/internal/config"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/orchestration"
@@ -47,7 +50,8 @@ type Server struct {
 	listenFn   func(network, address string) (net.Listener, error)
 	// httpServer *httpTransport.Server
 
-	// promotion *promotion.Service
+	cleanup    *cleanup.Worker
+	reconciler *reconciliation.Runner // promotion *promotion.Service
 	// recovery  *background.Recovery
 	// cleanup   *background.Cleanup
 }
@@ -57,12 +61,12 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 		return nil, err
 	}
 
-	var cleanup cleanupStack
+	var cleanupstack cleanupStack
 	defer func() {
 		if retErr == nil {
 			return
 		}
-		if err := cleanup.run(); err != nil {
+		if err := cleanupstack.run(); err != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("cleanup failed server initialization: %w", err))
 		}
 	}()
@@ -72,7 +76,7 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 	if err != nil {
 		return nil, fmt.Errorf("initialize repositories: %w", err)
 	}
-	cleanup.push("close database", closeDB)
+	cleanupstack.push("close database", closeDB)
 
 	// Initialize s3 Storage
 	storage, err := s3.InitializeStorage(ctx, s3.Config(cfg.Storage), logger)
@@ -85,7 +89,7 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 	if err != nil {
 		return nil, fmt.Errorf("staging quota storage: %w", err)
 	}
-	cleanup.push("close staging storage", stagingStorage.Close)
+	cleanupstack.push("close staging storage", stagingStorage.Close)
 
 	// Upload recovery for resolving inconsistency btw staging file and postgres offset of the files
 	recovery := uploadrecovery.NewUploadRecovery(
@@ -96,6 +100,43 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 	recoveryResult, err := recovery.Recover(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("recover upload staging: %w", err)
+	}
+
+	cleanup, err := cleanup.New(
+		repositories.UploadSessions,
+		stagingStorage,
+		logger,
+		cleanup.Config{
+			Interval:     30 * time.Second,
+			StagingGrace: 30 * time.Minute,
+			BatchSize:    30,
+		},
+	)
+
+	reconciliationService, err := reconciliation.New(
+		repositories.ContentObjects,
+		storage,
+		reconciliation.NewLoggerReporter(logger),
+		reconciliation.Config{
+			BatchSize:     30,
+			VerifyContent: true,
+			OrphanGrace:   30 * time.Minute,
+		},
+	)
+
+	if err != nil {
+		return nil, fmt.Errorf("create reconciliation service: %w", err)
+	}
+
+	reconciler, err := reconciliation.NewRunner(
+		reconciliationService,
+		logger,
+		reconciliation.RunnerConfig{
+			Interval: 30 * time.Minute,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create reconciliation runner: %w", err)
 	}
 
 	logger.Info(
@@ -155,7 +196,7 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 	if err != nil {
 		return nil, fmt.Errorf("initialize upload commit service: %w", err)
 	}
-	cleanup.push("close upload commit service", func() error {
+	cleanupstack.push("close upload commit service", func() error {
 		committer.Close()
 		return nil
 	})
@@ -200,10 +241,12 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 		committer:      committer,
 		runDone:        make(chan struct{}),
 		shutdownDone:   make(chan struct{}),
+		cleanup:        cleanup,
+		reconciler:     reconciler,
 	}
 
 	srv.listenFn = net.Listen
 
-	cleanup.release()
+	cleanupstack.release()
 	return srv, nil
 }

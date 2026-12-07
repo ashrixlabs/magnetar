@@ -44,7 +44,9 @@ func TestSchemaParityAfterMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open SQLite: %v", err)
 	}
-	defer sqliteDB.Close()
+	t.Cleanup(func() {
+		_ = sqliteDB.Close()
+	})
 	if err := MigrateSQLite(ctx, sqliteDB, slog.Default()); err != nil {
 		t.Fatalf("migrate SQLite: %v", err)
 	}
@@ -135,13 +137,13 @@ func snapshotSQLiteSchema(ctx context.Context, db *sql.DB) (schemaSnapshot, erro
 	for rows.Next() {
 		var table string
 		if err := rows.Scan(&table); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return snapshot, err
 		}
 		snapshot.tables = append(snapshot.tables, table)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return snapshot, err
 	}
 	if err := rows.Close(); err != nil {
@@ -159,7 +161,7 @@ func snapshotSQLiteSchema(ctx context.Context, db *sql.DB) (schemaSnapshot, erro
 			var name, columnType string
 			var defaultValue sql.NullString
 			if err := columnRows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-				columnRows.Close()
+				_ = columnRows.Close()
 				return snapshot, err
 			}
 			snapshot.columns[table] = append(snapshot.columns[table], name)

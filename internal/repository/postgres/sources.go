@@ -15,7 +15,6 @@ type SourceRepo struct {
 	db *pgxpool.Pool
 }
 
-
 func NewSourceRepo(db *pgxpool.Pool) *SourceRepo {
 	return &SourceRepo{db: db}
 }

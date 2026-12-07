@@ -236,6 +236,64 @@ func (s *Store) Verify(ctx context.Context, objectKey string, expectedSHA256 []b
 	return true, nil
 }
 
+func (s *Store) List(ctx context.Context, continuationToken string, limit int32) ([]ObjectInfo, string, error) {
+	if ctx == nil {
+		return nil, "", errors.New("context cannot be nil")
+	}
+	if limit <= 0 {
+		return nil, "", errors.New("list limit must be positive")
+	}
+
+	input := &s3client.ListObjectsV2Input{
+		Bucket:  aws.String(s.client.Bucket),
+		Prefix:  aws.String("objects/sha256/"),
+		MaxKeys: aws.Int32(limit),
+	}
+
+	if continuationToken != "" {
+		input.ContinuationToken = aws.String(continuationToken)
+	}
+
+	output, err := s.client.API.ListObjectsV2(ctx, input)
+	if err != nil {
+		return nil, "", fmt.Errorf("list content objects: %w", err)
+	}
+
+	objects := make([]ObjectInfo, 0, len(output.Contents))
+
+	for _, item := range output.Contents {
+		if item.Key == nil {
+			continue
+		}
+
+		info := ObjectInfo{
+			Key:  *item.Key,
+			ETag: aws.ToString(item.ETag),
+		}
+
+		if item.Size != nil {
+			info.Size = *item.Size
+		}
+		if item.LastModified != nil {
+			info.LastModified = *item.LastModified
+		}
+
+		objects = append(objects, info)
+	}
+
+	nextToken := ""
+	if aws.ToBool(output.IsTruncated) {
+		nextToken = aws.ToString(output.NextContinuationToken)
+		if nextToken == "" {
+			return nil, "", errors.New(
+				"S3 returned a truncated listing without a continuation token",
+			)
+		}
+	}
+
+	return objects, nextToken, nil
+}
+
 func isNotFound(err error) bool {
 	var apiErr interface {
 		ErrorCode() string

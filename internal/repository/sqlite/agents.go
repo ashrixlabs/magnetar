@@ -21,7 +21,6 @@ func NewAgentRepo(db *sql.DB) *AgentRepo {
 	return &AgentRepo{db: db}
 }
 
-
 func (r *AgentRepo) Create(ctx context.Context, params agentSvc.CreateAgentParams, credentialHash []byte) error {
 	now := formatTime(time.Now())
 

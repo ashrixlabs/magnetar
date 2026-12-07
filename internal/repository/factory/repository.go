@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/background/reconciliation"
+	// "github.com/ashrixlabs/magnetar/internal/reconciliation"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/management"
 )
-
 
 // AgentRepository defines persistence operations for registered edge agents.
 type AgentRepository interface {
@@ -61,11 +62,18 @@ type UploadSessionRepository interface {
 	// schedule a retry; permanent failures move STAGED -> REJECTED.
 	// A session that is no longer STAGED is left unchanged (returns nil).
 	RecordPromotionFailure(ctx context.Context, params ingestion.RecordPromotionFailureParams, now time.Time) error
+
+	ExpireUploads(ctx context.Context, now time.Time, limit int) (int, error)
+
+	ListStagingCleanupCandidates(ctx context.Context, olderThan time.Time, afterID string, limit int) ([]reconciliation.StagingCleanupCandidate, error)
+
+	MarkStagingDeleted(ctx context.Context, sessionID string, expectedState ingestion.UploadState, now time.Time) error
 }
 
 // ContentObjectRepository defines lookup operations for deduplicated content objects.
 type ContentObjectRepository interface {
 	GetBySHA256(ctx context.Context, sha256 []byte) (ingestion.ContentObject, error)
+	ListAfter(ctx context.Context, afterSHA256 []byte, limit int) ([]ingestion.ContentObject, error)
 }
 
 // IngestedVersionRepository defines ledger operations for committed file versions.
@@ -74,7 +82,6 @@ type IngestedVersionRepository interface {
 	GetLatest(ctx context.Context, sourceID, relativePath string) (ingestion.IngestedVersion, error)
 	ListByPath(ctx context.Context, sourceID, relativePath string, limit int) ([]ingestion.IngestedVersion, error)
 }
-
 
 // Validate checks that all repository interfaces are wired.
 func (r *Repositories) Validate() error {

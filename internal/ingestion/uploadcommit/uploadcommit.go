@@ -268,7 +268,9 @@ func (s *UploadCommitService) promote(ctx context.Context, upload ingestion.Uplo
 		}
 		return fmt.Errorf("open staging file: %w", err)
 	}
-	defer file.Close()
+	defer func() {
+		_ = file.Close()
+	}()
 
 	info, err := file.Stat()
 	if err != nil {

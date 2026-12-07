@@ -1,0 +1,194 @@
+package cleanup
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/background/reconciliation"
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	// "github.com/ashrixlabs/magnetar/internal/reconciliation"
+	// "github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/ashrixlabs/magnetar/internal/storage/staging"
+)
+
+type Repository interface {
+	ExpireUploads(ctx context.Context, now time.Time, limit int) (int, error)
+	ListStagingCleanupCandidates(ctx context.Context, olderThan time.Time, afterID string, limit int) ([]reconciliation.StagingCleanupCandidate, error)
+	MarkStagingDeleted(ctx context.Context, sessionID string, expectedState ingestion.UploadState, now time.Time) error
+}
+
+type Config struct {
+	Interval     time.Duration
+	StagingGrace time.Duration
+	BatchSize    int
+}
+
+type Worker struct {
+	repo    Repository
+	storage staging.Storage
+	logger  *slog.Logger
+	config  Config
+	now     func() time.Time
+}
+
+func New(
+	repo Repository,
+	storage staging.Storage,
+	logger *slog.Logger,
+	config Config,
+) (*Worker, error) {
+	if repo == nil {
+		return nil, errors.New("nil cleanup repository")
+	}
+	if storage == nil {
+		return nil, errors.New("nil staging storage")
+	}
+	if config.Interval <= 0 {
+		return nil, errors.New("cleanup interval must be positive")
+	}
+	if config.StagingGrace < 0 {
+		return nil, errors.New("staging grace must not be negative")
+	}
+	if config.BatchSize <= 0 {
+		return nil, errors.New("cleanup batch size must be positive")
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	return &Worker{
+		repo:    repo,
+		storage: storage,
+		logger:  logger,
+		config:  config,
+		now:     time.Now,
+	}, nil
+}
+
+func (w *Worker) Run(ctx context.Context) error {
+	// Run once immediately so startup does not wait for the first tick.
+	if err := w.runOnce(ctx); err != nil && ctx.Err() == nil {
+		w.logger.Error("initial staging cleanup pass failed", "error", err)
+	}
+
+	ticker := time.NewTicker(w.config.Interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+
+		case <-ticker.C:
+			if err := w.runOnce(ctx); err != nil && ctx.Err() == nil {
+				w.logger.Error("staging cleanup pass failed", "error", err)
+			}
+		}
+	}
+}
+
+func (w *Worker) runOnce(ctx context.Context) error {
+	now := w.now().UTC()
+
+	if err := w.expireUploads(ctx, now); err != nil {
+		return err
+	}
+
+	cutoff := now.Add(-w.config.StagingGrace)
+
+	return w.cleanupStaging(ctx, cutoff)
+}
+
+func (w *Worker) expireUploads(
+	ctx context.Context,
+	now time.Time,
+) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		count, err := w.repo.ExpireUploads(
+			ctx,
+			now,
+			w.config.BatchSize,
+		)
+		if err != nil {
+			return err
+		}
+
+		if count < w.config.BatchSize {
+			return nil
+		}
+	}
+}
+
+func (w *Worker) cleanupStaging(
+	ctx context.Context,
+	cutoff time.Time,
+) error {
+	var (
+		afterID string
+		passErr error
+	)
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(passErr, err)
+		}
+
+		candidates, err := w.repo.ListStagingCleanupCandidates(
+			ctx,
+			cutoff,
+			afterID,
+			w.config.BatchSize,
+		)
+		if err != nil {
+			return errors.Join(passErr, err)
+		}
+
+		if len(candidates) == 0 {
+			return passErr
+		}
+
+		for _, candidate := range candidates {
+			afterID = candidate.ID
+
+			if err := ctx.Err(); err != nil {
+				return errors.Join(passErr, err)
+			}
+
+			if err := w.storage.Remove(candidate.ID); err != nil {
+				w.logger.Error(
+					"failed to remove staging file",
+					"session_id", candidate.ID,
+					"state", candidate.State,
+					"error", err,
+				)
+				passErr = errors.Join(passErr, err)
+				continue
+			}
+
+			if err := w.repo.MarkStagingDeleted(
+				ctx,
+				candidate.ID,
+				candidate.State,
+				w.now().UTC(),
+			); err != nil {
+				w.logger.Error(
+					"failed to mark staging file deleted",
+					"session_id", candidate.ID,
+					"state", candidate.State,
+					"error", err,
+				)
+				passErr = errors.Join(passErr, err)
+			}
+		}
+
+		if len(candidates) < w.config.BatchSize {
+			return passErr
+		}
+	}
+}

@@ -11,8 +11,6 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
-
-
 type UploadRecoveryRepository interface {
 	ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error)
 

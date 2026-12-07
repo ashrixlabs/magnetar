@@ -22,8 +22,6 @@ func NewUploadSessionRepo(db *sql.DB) *UploadSessionRepo {
 	return &UploadSessionRepo{db: db}
 }
 
-
-
 func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUploadRequest, now time.Time, sessionTTL time.Duration) (ingestion.InitUploadResult, error) {
 	var result ingestion.InitUploadResult
 	now = now.UTC()
@@ -604,4 +602,3 @@ func scanUploadSession(row *sql.Row) (ingestion.UploadSession, error) {
 
 	return s, nil
 }
-

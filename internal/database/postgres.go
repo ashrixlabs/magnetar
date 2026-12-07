@@ -47,7 +47,10 @@ func Migrate(ctx context.Context, db *pgxpool.Pool, logger *slog.Logger) error {
 	}
 
 	sqlDB := stdlib.OpenDBFromPool(db)
-	defer sqlDB.Close()
+
+	defer func() {
+		_ = sqlDB.Close()
+	}()
 
 	provider, err := goose.NewProvider(
 		goose.DialectPostgres,

@@ -199,7 +199,7 @@ func TestRunSurvivesScanPanic(t *testing.T) {
 		}
 	}
 	cancel()
-	<-done
+	_ = <-done
 }
 
 type panickingStagedRepo struct {

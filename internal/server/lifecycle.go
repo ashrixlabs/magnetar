@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -32,12 +33,13 @@ func (s *Server) Run(parent context.Context) error {
 	s.mu.Unlock()
 
 	defer close(s.runDone)
-	var schedulerDone chan error
+
+	var workers sync.WaitGroup
+	workerErr := make(chan error, 3)
+
 	defer func() {
 		cancel()
-		if schedulerDone != nil {
-			<-schedulerDone
-		}
+		workers.Wait()
 	}()
 
 	s.logger.Info("starting Magnetar server",
@@ -45,20 +47,57 @@ func (s *Server) Run(parent context.Context) error {
 		"http_enabled", s.config.HTTP.Enabled,
 	)
 
-	// 1. Start the staged-upload promotion scheduler.
-	// 2. Start recovery and cleanup loops.
-	// 3. Start the gRPC listener.
-
 	listener, err := s.listenFn("tcp", s.config.GRPC.Address)
 	if err != nil {
 		return fmt.Errorf("listen grpc: %w", err)
 	}
 
-	schedulerDone = make(chan error, 1)
-	go func() {
-		defer close(schedulerDone)
-		schedulerDone <- s.committer.Run(runCtx)
-	}()
+	startWorker := func(name string, run func(context.Context) error) {
+		workers.Add(1)
+
+		go func() {
+			defer workers.Done()
+
+			err := run(runCtx)
+			if runCtx.Err() != nil {
+				return
+			}
+
+			if err != nil {
+				workerErr <- fmt.Errorf("%s: %w", name, err)
+				return
+			}
+
+			workerErr <- fmt.Errorf(
+				"%s stopped unexpectedly",
+				name,
+			)
+		}()
+	}
+
+	// 1. Start the staged-upload promotion scheduler.
+	if s.committer != nil {
+		startWorker(
+			"upload commit scheduler",
+			s.committer.Run,
+		)
+	}
+
+	// 2. Start staging cleanup.
+	if s.cleanup != nil {
+		startWorker(
+			"staging cleanup",
+			s.cleanup.Run,
+		)
+	}
+
+	// 3. Start S3/database reconciliation.
+	if s.reconciler != nil {
+		startWorker(
+			"storage reconciliation",
+			s.reconciler.Run,
+		)
+	}
 
 	serveErr := make(chan error, 1)
 
@@ -72,18 +111,20 @@ func (s *Server) Run(parent context.Context) error {
 	case <-runCtx.Done():
 		return nil
 	case err := <-serveErr:
-		if err != nil {
-			return fmt.Errorf("grpc server failed: %w", err)
-		}
-		return fmt.Errorf("grpc server stopped unexpectedly")
-	case err := <-schedulerDone:
 		if runCtx.Err() != nil {
 			return nil
 		}
+
 		if err != nil {
-			return fmt.Errorf("upload commit scheduler failed: %w", err)
+			return fmt.Errorf("grpc server failed: %w", err)
 		}
-		return fmt.Errorf("upload commit scheduler stopped unexpectedly")
+
+		return fmt.Errorf("grpc server stopped unexpectedly")
+	case err := <-workerErr:
+		if runCtx.Err() != nil {
+			return nil
+		}
+		return err
 	}
 }
 

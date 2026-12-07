@@ -93,9 +93,9 @@ CREATE INDEX upload_sessions_expiry_idx
     WHERE state = 'UPLOADING';
 
 CREATE INDEX upload_sessions_cleanup_idx
-    ON upload_sessions (updated_at)
-    WHERE state IN ('EXPIRED', 'SUPERSEDED', 'REJECTED')
-      AND staging_deleted_at IS NULL;
+    ON upload_sessions (id)
+    WHERE state IN ('COMMITTED', 'EXPIRED', 'SUPERSEDED', 'REJECTED')
+    AND staging_deleted_at IS NULL;
 
 CREATE TABLE ingested_versions (
     id TEXT PRIMARY KEY,

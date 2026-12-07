@@ -6,7 +6,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-
 func affectedOne(result pgconn.CommandTag, operation string) error {
 	n := result.RowsAffected()
 

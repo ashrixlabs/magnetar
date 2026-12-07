@@ -13,7 +13,6 @@ import (
 
 const timeLayout = "2006-01-02T15:04:05.000000000Z"
 
-
 func withWriteTx(ctx context.Context, db *sql.DB, mu *sync.Mutex, fn func(*sql.Tx) error) error {
 	if mu != nil {
 		mu.Lock()

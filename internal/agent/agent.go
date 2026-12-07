@@ -55,7 +55,6 @@ type Agent struct {
 	UpdatedAt           time.Time
 }
 
-
 type CreateSourceParams struct {
 	ID              string
 	AgentID         string

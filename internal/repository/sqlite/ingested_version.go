@@ -17,7 +17,7 @@ type IngestedVersionRepo struct {
 	writeMu *sync.Mutex
 }
 
-func NewIngestedVersionRepo(db  *sql.DB) *IngestedVersionRepo {
+func NewIngestedVersionRepo(db *sql.DB) *IngestedVersionRepo {
 	return &IngestedVersionRepo{db: db}
 }
 
@@ -381,4 +381,3 @@ func (r *IngestedVersionRepo) ListByPath(
 	}
 	return versions, nil
 }
-

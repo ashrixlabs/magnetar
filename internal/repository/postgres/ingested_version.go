@@ -20,7 +20,6 @@ func NewIngestedVersionRepo(db *pgxpool.Pool) *IngestedVersionRepo {
 	return &IngestedVersionRepo{db: db}
 }
 
-
 func (r *IngestedVersionRepo) Commit(ctx context.Context, params ingestion.CommitVersionParams) error {
 	if err := repository.ValidateCommitPromotionParams(params); err != nil {
 		return err
