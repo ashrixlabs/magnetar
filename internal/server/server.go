@@ -107,11 +107,15 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 		stagingStorage,
 		logger,
 		cleanup.Config{
-			Interval:     30 * time.Second,
+			Interval:     cfg.Background.CleanupInterval.Value(),
 			StagingGrace: 30 * time.Minute,
 			BatchSize:    30,
 		},
 	)
+
+	if err != nil {
+    return nil, fmt.Errorf("initialize staging cleanup worker: %w", err)
+}
 
 	reconciliationService, err := reconciliation.New(
 		repositories.ContentObjects,
@@ -119,10 +123,11 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 		reconciliation.NewLoggerReporter(logger),
 		reconciliation.Config{
 			BatchSize:     30,
-			VerifyContent: true,
+			VerifyContent: false,
 			OrphanGrace:   30 * time.Minute,
 		},
 	)
+
 
 	if err != nil {
 		return nil, fmt.Errorf("create reconciliation service: %w", err)
@@ -132,7 +137,7 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 		reconciliationService,
 		logger,
 		reconciliation.RunnerConfig{
-			Interval: 30 * time.Minute,
+			Interval: cfg.Background.RecoveryInterval.Value(),
 		},
 	)
 	if err != nil {

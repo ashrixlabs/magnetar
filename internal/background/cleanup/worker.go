@@ -6,16 +6,19 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/ashrixlabs/magnetar/internal/background/reconciliation"
+	// "github.com/ashrixlabs/magnetar/internal/background/reconciliation"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	// "github.com/ashrixlabs/magnetar/internal/reconciliation"
 	// "github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
-
+type StagingCleanupCandidate struct {
+	ID    string
+	State ingestion.UploadState
+}
 type Repository interface {
 	ExpireUploads(ctx context.Context, now time.Time, limit int) (int, error)
-	ListStagingCleanupCandidates(ctx context.Context, olderThan time.Time, afterID string, limit int) ([]reconciliation.StagingCleanupCandidate, error)
+	ListStagingCleanupCandidates(ctx context.Context, olderThan time.Time, afterID string, limit int) ([]StagingCleanupCandidate, error)
 	MarkStagingDeleted(ctx context.Context, sessionID string, expectedState ingestion.UploadState, now time.Time) error
 }
 

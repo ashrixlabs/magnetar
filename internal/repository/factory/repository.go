@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
-	"github.com/ashrixlabs/magnetar/internal/background/reconciliation"
+	"github.com/ashrixlabs/magnetar/internal/background/cleanup"
+
 	// "github.com/ashrixlabs/magnetar/internal/reconciliation"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/management"
@@ -65,7 +66,7 @@ type UploadSessionRepository interface {
 
 	ExpireUploads(ctx context.Context, now time.Time, limit int) (int, error)
 
-	ListStagingCleanupCandidates(ctx context.Context, olderThan time.Time, afterID string, limit int) ([]reconciliation.StagingCleanupCandidate, error)
+	ListStagingCleanupCandidates(ctx context.Context, olderThan time.Time, afterID string, limit int) ([]cleanup.StagingCleanupCandidate, error)
 
 	MarkStagingDeleted(ctx context.Context, sessionID string, expectedState ingestion.UploadState, now time.Time) error
 }

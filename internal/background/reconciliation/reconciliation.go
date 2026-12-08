@@ -2,16 +2,11 @@ package reconciliation
 
 import (
 	"time"
-
-	"github.com/ashrixlabs/magnetar/internal/ingestion"
 )
 
 type IssueKind string
 
-type StagingCleanupCandidate struct {
-	ID    string
-	State ingestion.UploadState
-}
+
 
 const (
 	IssueMissingObject      IssueKind = "MISSING_OBJECT"

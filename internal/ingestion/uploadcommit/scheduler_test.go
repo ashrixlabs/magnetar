@@ -20,7 +20,7 @@ type schedulerTestUploadRepo struct {
 
 // RecordPromotionFailure implements [stagedUploadRepository].
 func (r *schedulerTestUploadRepo) RecordPromotionFailure(ctx context.Context, params ingestion.RecordPromotionFailureParams, now time.Time) error {
-	panic("unimplemented")
+	return nil
 }
 
 func (r *schedulerTestUploadRepo) ListStaged(

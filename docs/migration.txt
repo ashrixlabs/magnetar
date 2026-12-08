@@ -1,0 +1,1741 @@
+
+package testutil
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/database"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
+	"github.com/ashrixlabs/magnetar/internal/repository/sqlite"
+	"github.com/google/uuid"
+}
+
+// SQLite owns an isolated SQLite database and the production repositories
+// backed by it.
+type SQLite struct {
+	DSN   string
+	DB    *sql.DB
+	Repos *factory.Repositories
+}
+
+// NewSQLite creates a temporary on-disk SQLite database, applies the real
+// migrations, constructs the real repositories, and registers cleanup.
+func NewSQLite(t testing.TB) *SQLite {
+	t.Helper()
+
+	fixture := &SQLite{
+		DSN: filepath.Join(t.TempDir(), "magnetar-test.db"),
+	}
+
+	fixture.open(t)
+
+	t.Cleanup(func() {
+		if err := fixture.Close(); err != nil {
+			t.Errorf("close test SQLite database: %v", err)
+		}
+	})
+
+	return fixture
+}
+
+// Reopen closes the current handle and opens the same database file again.
+// Construct new services from Repos after calling Reopen.
+func (s *SQLite) Reopen(t testing.TB) {
+	t.Helper()
+
+	if s == nil {
+		t.Fatal("SQLite test fixture is nil")
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatalf("close SQLite before reopen: %v", err)
+	}
+
+	s.open(t)
+}
+
+// Close closes the database handle. It is safe to call repeatedly.
+func (s *SQLite) Close() error {
+	if s == nil || s.DB == nil {
+		return nil
+	}
+
+	err := s.DB.Close()
+	s.DB = nil
+	s.Repos = nil
+
+	return err
+}
+
+func (s *SQLite) open(t testing.TB) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	db, err := database.OpenSQLite(ctx, database.SQLiteConfig{
+		DSN:         s.DSN,
+		PingTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("open test SQLite database: %v", err)
+	}
+
+	if err := database.MigrateSQLite(ctx, db, nil); err != nil {
+		_ = db.Close()
+		t.Fatalf("migrate test SQLite database: %v", err)
+	}
+
+	repos := &factory.Repositories{
+		Agents:         sqlite.NewAgentRepo(db),
+		AgentConfigs:   sqlite.NewAgentConfigRepo(db),
+		Sources:        sqlite.NewSourceRepo(db),
+		UploadSessions: sqlite.NewUploadSessionRepo(db),
+		ContentObjects: sqlite.NewContentObjectRepo(db),
+		Versions:       sqlite.NewIngestedVersionRepo(db),
+	}
+
+	if err := repos.Validate(); err != nil {
+		_ = db.Close()
+		t.Fatalf("validate test SQLite repositories: %v", err)
+	}
+
+	s.DB = db
+	s.Repos = repos
+}
+
+// SeedAgent inserts an active agent suitable for service and repository tests.
+func (s *SQLite) SeedAgent(t testing.TB, name string) agent.Agent {
+	t.Helper()
+
+	if s == nil || s.Repos == nil {
+		t.Fatal("SQLite test repositories are nil")
+	}
+
+	if name == "" {
+		name = "test-agent"
+	}
+
+	ctx := context.Background()
+	id := uuid.NewString()
+
+	hash := sha256.Sum256([]byte("test-credential:" + id))
+	expiresAt := time.Now().UTC().Add(24 * time.Hour)
+
+	if err := s.Repos.Agents.Create(ctx, agent.CreateAgentParams{
+		ID:                  id,
+		Name:                name,
+		CredentialExpiresAt: expiresAt,
+	}, hash[:]); err != nil {
+		t.Fatalf("seed agent: %v", err)
+	}
+
+	created, err := s.Repos.Agents.GetByID(ctx, id)
+	if err != nil {
+		t.Fatalf("load seeded agent: %v", err)
+	}
+
+	return created
+}
+
+// SeedSource inserts an enabled source owned by agentID.
+func (s *SQLite) SeedSource(
+	t testing.TB,
+	agentID string,
+	maxFileBytes int64,
+) agent.Source {
+	t.Helper()
+
+	if s == nil || s.Repos == nil {
+		t.Fatal("SQLite test repositories are nil")
+	}
+
+	if maxFileBytes <= 0 {
+		maxFileBytes = 1 << 30
+	}
+
+	source := agent.Source{
+		ID:              uuid.NewString(),
+		AgentID:         agentID,
+		Name:            "test-source",
+		RootPathLabel:   "/test-root",
+		Enabled:         true,
+		ScanIntervalSec: 300,
+		MaxFileBytes:    maxFileBytes,
+	}
+
+	if err := s.Repos.Sources.Create(
+		context.Background(),
+		agent.CreateSourceParams{
+			ID:              source.ID,
+			AgentID:         source.AgentID,
+			Name:            source.Name,
+			RootPathLabel:   source.RootPathLabel,
+			ScanIntervalSec: source.ScanIntervalSec,
+			MaxFileBytes:    source.MaxFileBytes,
+		},
+	); err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+
+	created, err := s.Repos.Sources.GetByID(
+		context.Background(),
+		source.ID,
+	)
+	if err != nil {
+		t.Fatalf("load seeded source: %v", err)
+	}
+
+	return created
+}
+
+
+
+
+
+package testutil
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/management"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
+)
+
+// AgentRepositoryDecorator overrides selected operations and delegates
+// everything else to the real repository.
+type AgentRepositoryDecorator struct {
+	factory.AgentRepository
+
+	CreateFn func(
+		context.Context,
+		agent.CreateAgentParams,
+		[]byte,
+	) error
+
+	UpdateLastSeenFn func(
+		context.Context,
+		string,
+		time.Time,
+	) error
+}
+
+func (d *AgentRepositoryDecorator) Create(
+	ctx context.Context,
+	params agent.CreateAgentParams,
+	hash []byte,
+) error {
+	if d.CreateFn != nil {
+		return d.CreateFn(ctx, params, hash)
+	}
+
+	return d.AgentRepository.Create(ctx, params, hash)
+}
+
+func (d *AgentRepositoryDecorator) UpdateLastSeen(
+	ctx context.Context,
+	id string,
+	at time.Time,
+) error {
+	if d.UpdateLastSeenFn != nil {
+		return d.UpdateLastSeenFn(ctx, id, at)
+	}
+
+	return d.AgentRepository.UpdateLastSeen(ctx, id, at)
+}
+
+// AgentConfigRepositoryDecorator overrides selected configuration operations.
+type AgentConfigRepositoryDecorator struct {
+	factory.AgentConfigRepository
+
+	CreateRevisionFn func(
+		context.Context,
+		string,
+		json.RawMessage,
+	) (management.AgentConfig, error)
+
+	UpdateAppliedRevisionFn func(
+		context.Context,
+		string,
+		int64,
+	) error
+}
+
+func (d *AgentConfigRepositoryDecorator) CreateRevision(
+	ctx context.Context,
+	id string,
+	config json.RawMessage,
+) (management.AgentConfig, error) {
+	if d.CreateRevisionFn != nil {
+		return d.CreateRevisionFn(ctx, id, config)
+	}
+
+	return d.AgentConfigRepository.CreateRevision(ctx, id, config)
+}
+
+func (d *AgentConfigRepositoryDecorator) UpdateAppliedRevision(
+	ctx context.Context,
+	id string,
+	revision int64,
+) error {
+	if d.UpdateAppliedRevisionFn != nil {
+		return d.UpdateAppliedRevisionFn(ctx, id, revision)
+	}
+
+	return d.AgentConfigRepository.UpdateAppliedRevision(ctx, id, revision)
+}
+
+// UploadSessionRepositoryDecorator allows targeted upload-session failures.
+type UploadSessionRepositoryDecorator struct {
+	factory.UploadSessionRepository
+
+	InitUploadFn func(
+		context.Context,
+		ingestion.InitUploadRequest,
+		time.Time,
+		time.Duration,
+	) (ingestion.InitUploadResult, error)
+
+	GetForUploadFn func(
+		context.Context,
+		ingestion.GetUploadSessionParams,
+	) (ingestion.UploadSession, error)
+
+	AdvanceOffsetFn func(
+		context.Context,
+		ingestion.AdvanceUploadOffsetParams,
+		time.Time,
+	) error
+
+	MarkStagedFn func(
+		context.Context,
+		ingestion.MarkUploadStagedParams,
+		time.Time,
+	) error
+
+	MarkRejectedFn func(
+		context.Context,
+		ingestion.MarkUploadStagedParams,
+		time.Time,
+	) error
+
+	ListStagedFn func(
+		context.Context,
+		time.Time,
+		int,
+	) ([]ingestion.UploadSession, error)
+
+	RecordPromotionFailureFn func(
+		context.Context,
+		ingestion.RecordPromotionFailureParams,
+		time.Time,
+	) error
+}
+
+func (d *UploadSessionRepositoryDecorator) InitUpload(
+	ctx context.Context,
+	req ingestion.InitUploadRequest,
+	now time.Time,
+	ttl time.Duration,
+) (ingestion.InitUploadResult, error) {
+	if d.InitUploadFn != nil {
+		return d.InitUploadFn(ctx, req, now, ttl)
+	}
+
+	return d.UploadSessionRepository.InitUpload(ctx, req, now, ttl)
+}
+
+func (d *UploadSessionRepositoryDecorator) GetForUpload(
+	ctx context.Context,
+	params ingestion.GetUploadSessionParams,
+) (ingestion.UploadSession, error) {
+	if d.GetForUploadFn != nil {
+		return d.GetForUploadFn(ctx, params)
+	}
+
+	return d.UploadSessionRepository.GetForUpload(ctx, params)
+}
+
+func (d *UploadSessionRepositoryDecorator) AdvanceOffset(
+	ctx context.Context,
+	params ingestion.AdvanceUploadOffsetParams,
+	now time.Time,
+) error {
+	if d.AdvanceOffsetFn != nil {
+		return d.AdvanceOffsetFn(ctx, params, now)
+	}
+
+	return d.UploadSessionRepository.AdvanceOffset(ctx, params, now)
+}
+
+func (d *UploadSessionRepositoryDecorator) MarkStaged(
+	ctx context.Context,
+	params ingestion.MarkUploadStagedParams,
+	now time.Time,
+) error {
+	if d.MarkStagedFn != nil {
+		return d.MarkStagedFn(ctx, params, now)
+	}
+
+	return d.UploadSessionRepository.MarkStaged(ctx, params, now)
+}
+
+func (d *UploadSessionRepositoryDecorator) MarkRejected(
+	ctx context.Context,
+	params ingestion.MarkUploadStagedParams,
+	now time.Time,
+) error {
+	if d.MarkRejectedFn != nil {
+		return d.MarkRejectedFn(ctx, params, now)
+	}
+
+	return d.UploadSessionRepository.MarkRejected(ctx, params, now)
+}
+
+func (d *UploadSessionRepositoryDecorator) ListStaged(
+	ctx context.Context,
+	now time.Time,
+	limit int,
+) ([]ingestion.UploadSession, error) {
+	if d.ListStagedFn != nil {
+		return d.ListStagedFn(ctx, now, limit)
+	}
+
+	return d.UploadSessionRepository.ListStaged(ctx, now, limit)
+}
+
+func (d *UploadSessionRepositoryDecorator) RecordPromotionFailure(
+	ctx context.Context,
+	params ingestion.RecordPromotionFailureParams,
+	now time.Time,
+) error {
+	if d.RecordPromotionFailureFn != nil {
+		return d.RecordPromotionFailureFn(ctx, params, now)
+	}
+
+	return d.UploadSessionRepository.RecordPromotionFailure(ctx, params, now)
+}
+
+// IngestedVersionRepositoryDecorator injects failures around ledger commits.
+type IngestedVersionRepositoryDecorator struct {
+	factory.IngestedVersionRepository
+
+	CommitFn func(
+		context.Context,
+		ingestion.CommitVersionParams,
+	) error
+}
+
+func (d *IngestedVersionRepositoryDecorator) Commit(
+	ctx context.Context,
+	params ingestion.CommitVersionParams,
+) error {
+	if d.CommitFn != nil {
+		return d.CommitFn(ctx, params)
+	}
+
+	return d.IngestedVersionRepository.Commit(ctx, params)
+}
+
+var (
+	_ factory.AgentRepository = (*AgentRepositoryDecorator)(nil)
+	_ factory.AgentConfigRepository = (*AgentConfigRepositoryDecorator)(nil)
+	_ factory.UploadSessionRepository = (*UploadSessionRepositoryDecorator)(nil)
+	_ factory.IngestedVersionRepository = (*IngestedVersionRepositoryDecorator)(nil)
+)
+
+
+
+repoErr := errors.New("injected database failure")
+
+repo := &testutil.UploadSessionRepositoryDecorator{
+    UploadSessionRepository: db.Repos.UploadSessions,
+    InitUploadFn: func(
+        ctx context.Context,
+        req ingestion.InitUploadRequest,
+        now time.Time,
+        ttl time.Duration,
+    ) (ingestion.InitUploadResult, error) {
+        return ingestion.InitUploadResult{}, repoErr
+    },
+}
+
+
+
+
+package uploadstart
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/testutil"
+	"github.com/google/uuid"
+)
+
+func validInitUploadRequest() ingestion.InitUploadRequest {
+	return ingestion.InitUploadRequest{
+		RelativePath:          "documents/report.pdf",
+		ObservationGeneration: 1,
+		ExpectedSize:          1024,
+		ExpectedSHA256:        make([]byte, 32),
+	}
+}
+
+func TestUploadStart_OpenOrResumeUpload_UsesSQLiteRepository(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	ag := db.SeedAgent(t, "edge-01")
+	source := db.SeedSource(t, ag.ID, 10*1024)
+
+	now := time.Date(
+		2026, 11, 30, 12, 0, 0, 0, time.UTC,
+	)
+	ttl := 30 * time.Minute
+
+	svc, err := NewUploadStartService(
+		db.Repos.UploadSessions,
+		ttl,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc.now = func() time.Time {
+		return now
+	}
+
+	req := validInitUploadRequest()
+	req.AgentID = ag.ID
+	req.SourceID = source.ID
+
+	first, err := svc.OpenOrResumeUpload(
+		context.Background(),
+		req,
+	)
+	if err != nil {
+		t.Fatalf("first OpenOrResumeUpload: %v", err)
+	}
+
+	if first.Disposition != ingestion.InitUploadNewSession {
+		t.Fatalf("first disposition = %v, want new session", first.Disposition)
+	}
+
+	if first.Session == nil {
+		t.Fatal("expected new upload session")
+	}
+
+	if _, err := uuid.Parse(first.Session.ID); err != nil {
+		t.Fatalf("session ID is not a UUID: %v", err)
+	}
+
+	if first.Session.AgentID != ag.ID ||
+		first.Session.SourceID != source.ID {
+		t.Fatalf("session ownership mismatch: %+v", first.Session)
+	}
+
+	if first.Session.State != ingestion.UploadStateUploading {
+		t.Fatalf("session state = %s, want UPLOADING", first.Session.State)
+	}
+
+	if !first.Session.ExpiresAt.Equal(now.Add(ttl)) {
+		t.Fatalf(
+			"session expiry = %v, want %v",
+			first.Session.ExpiresAt,
+			now.Add(ttl),
+		)
+	}
+
+	second, err := svc.OpenOrResumeUpload(
+		context.Background(),
+		req,
+	)
+	if err != nil {
+		t.Fatalf("resume OpenOrResumeUpload: %v", err)
+	}
+
+	if second.Disposition != ingestion.InitUploadResumedSession {
+		t.Fatalf(
+			"second disposition = %v, want resumed session",
+			second.Disposition,
+		)
+	}
+
+	if second.Session == nil ||
+		second.Session.ID != first.Session.ID {
+		t.Fatalf(
+			"resumed session = %+v, want session %s",
+			second.Session,
+			first.Session.ID,
+		)
+	}
+}
+
+func TestUploadStart_RejectsInvalidRequestBeforeRepository(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	calls := 0
+
+	repo := &testutil.UploadSessionRepositoryDecorator{
+		UploadSessionRepository: db.Repos.UploadSessions,
+		InitUploadFn: func(
+			context.Context,
+			ingestion.InitUploadRequest,
+			time.Time,
+			time.Duration,
+		) (ingestion.InitUploadResult, error) {
+			calls++
+			return ingestion.InitUploadResult{},
+				errors.New("must not be called")
+		},
+	}
+
+	svc, err := NewUploadStartService(repo, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := validInitUploadRequest()
+	req.AgentID = "authenticated-agent"
+	req.ExpectedSize = -1
+
+	_, err = svc.OpenOrResumeUpload(
+		context.Background(),
+		req,
+	)
+
+	if !errors.Is(err, ingestion.ErrInvalidUploadRequest) {
+		t.Fatalf("error = %v, want ErrInvalidUploadRequest", err)
+	}
+
+	if calls != 0 {
+		t.Fatalf("repository calls = %d, want 0", calls)
+	}
+}
+
+func TestUploadStart_RejectsMissingAgentBeforeRepository(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	calls := 0
+
+	repo := &testutil.UploadSessionRepositoryDecorator{
+		UploadSessionRepository: db.Repos.UploadSessions,
+		InitUploadFn: func(
+			context.Context,
+			ingestion.InitUploadRequest,
+			time.Time,
+			time.Duration,
+		) (ingestion.InitUploadResult, error) {
+			calls++
+			return ingestion.InitUploadResult{},
+				errors.New("must not be called")
+		},
+	}
+
+	svc, err := NewUploadStartService(repo, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = svc.OpenOrResumeUpload(
+		context.Background(),
+		validInitUploadRequest(),
+	)
+
+	if !errors.Is(err, ingestion.ErrInvalidUploadRequest) {
+		t.Fatalf("error = %v, want ErrInvalidUploadRequest", err)
+	}
+
+	if calls != 0 {
+		t.Fatalf("repository calls = %d, want 0", calls)
+	}
+}
+
+func TestUploadStart_RejectsInvalidSessionTTL(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	_, err := NewUploadStartService(
+		db.Repos.UploadSessions,
+		0,
+	)
+	if err == nil {
+		t.Fatal("expected invalid TTL error")
+	}
+}
+
+func TestUploadStart_PropagatesRepositoryError(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	ag := db.SeedAgent(t, "edge-01")
+	source := db.SeedSource(t, ag.ID, 10*1024)
+
+	repoErr := errors.New("injected database failure")
+
+	repo := &testutil.UploadSessionRepositoryDecorator{
+		UploadSessionRepository: db.Repos.UploadSessions,
+		InitUploadFn: func(
+			context.Context,
+			ingestion.InitUploadRequest,
+			time.Time,
+			time.Duration,
+		) (ingestion.InitUploadResult, error) {
+			return ingestion.InitUploadResult{}, repoErr
+		},
+	}
+
+	svc, err := NewUploadStartService(repo, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := validInitUploadRequest()
+	req.AgentID = ag.ID
+	req.SourceID = source.ID
+
+	_, err = svc.OpenOrResumeUpload(
+		context.Background(),
+		req,
+	)
+
+	if !errors.Is(err, repoErr) {
+		t.Fatalf("error = %v, want injected error", err)
+	}
+}
+
+
+func TestAgentService_Create_PersistsWithSQLite(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	issuer := NewAgentService(
+		db.Repos.Agents,
+		config.DefaultConfig().Agent,
+	)
+
+	result, err := issuer.Create(
+		context.Background(),
+		"office-edge-01",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stored, err := db.Repos.Agents.GetByID(
+		context.Background(),
+		result.ID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if stored.Name != result.Name {
+		t.Fatalf("stored name = %q, want %q", stored.Name, result.Name)
+	}
+
+	if !bytes.Equal(stored.CredentialHash, result.CredentialHash) {
+		t.Fatal("stored credential hash does not match issued verifier")
+	}
+
+	verifier, err := CredentialHash(result.CredentialText)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(stored.CredentialHash, verifier) {
+		t.Fatal("credential verifier mismatch")
+	}
+}
+
+
+
+func TestAgentService_Create_PropagatesRepositoryFailure(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	repoErr := errors.New("injected database failure")
+
+	decorated := &testutil.AgentRepositoryDecorator{
+		AgentRepository: db.Repos.Agents,
+		CreateFn: func(
+			context.Context,
+			agent.CreateAgentParams,
+			[]byte,
+		) error {
+			return repoErr
+		},
+	}
+
+	issuer := NewAgentService(
+		decorated,
+		config.DefaultConfig().Agent,
+	)
+
+	result, err := issuer.Create(
+		context.Background(),
+		"office-edge-01",
+	)
+
+	if !errors.Is(err, repoErr) {
+		t.Fatalf("error = %v, want injected failure", err)
+	}
+
+	if result.CredentialText != "" {
+		t.Fatal("credential returned after failed persistence")
+	}
+}
+
+
+func publishConfigs(
+	t *testing.T,
+	db *testutil.SQLite,
+	agentID string,
+	count int,
+) []AgentConfig {
+	t.Helper()
+
+	configs := make([]AgentConfig, 0, count)
+
+	for i := 1; i <= count; i++ {
+		payload := json.RawMessage(
+			fmt.Sprintf(
+				`{"schema_version":1,"revision_label":"r%d","sources":[]}`,
+				i,
+			),
+		)
+
+		created, err := db.Repos.AgentConfigs.CreateRevision(
+			context.Background(),
+			agentID,
+			payload,
+		)
+		if err != nil {
+			t.Fatalf("publish config revision %d: %v", i, err)
+		}
+
+		configs = append(configs, created)
+	}
+
+	return configs
+}
+
+
+func TestHeartbeatPropagatesLastSeenError(t *testing.T) {
+	db := testutil.NewSQLite(t)
+	ag := db.SeedAgent(t, "management-test-agent")
+
+	repoErr := errors.New("injected last-seen failure")
+
+	agents := &testutil.AgentRepositoryDecorator{
+		AgentRepository: db.Repos.Agents,
+		UpdateLastSeenFn: func(
+			context.Context,
+			string,
+			time.Time,
+		) error {
+			return repoErr
+		},
+	}
+
+	service := NewService(
+		agents,
+		db.Repos.AgentConfigs,
+	)
+
+	_, err := service.Heartbeat(
+		context.Background(),
+		ag.ID,
+		0,
+	)
+	if !errors.Is(err, repoErr) {
+		t.Fatalf("error = %v, want injected error", err)
+	}
+}
+
+
+
+
+
+Worked for 12m 10s
+
+Let's implement this against the current `magnetar.zip`, not a generic repository layout.
+
+We'll make SQLite-backed service tests the default, then use thin decorators to inject failures at specific repository boundaries. We'll migrate tests incrementally rather than replacing every fake in one pass.
+
+For the first pass, we'll establish the shared test infrastructure and migrate:
+
+* `internal/agent/service_test.go`
+
+* `internal/management/service_test.go`
+
+* `internal/ingestion/uploadstart/uploadstart_test.go`
+
+We'll leave the ordering and staging I/O fakes in `uploadchunk` alone. We'll handle the finalizer and promotion tests separately because they also test asynchronous worker behavior.
+
+### 1\. Add `internal/testutil/sqlite.go`
+
+This helper uses the real SQLite database initialization, embedded migrations, and production repository implementations.
+
+It uses a temporary file-backed database, rather than `:memory:`, because we'll eventually need to close and reopen the database to simulate server restarts.
+
+```go
+
+package testutil
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/database"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
+	"github.com/ashrixlabs/magnetar/internal/repository/sqlite"
+	"github.com/google/uuid"
+}
+
+// SQLite owns an isolated SQLite database and the production repositories
+// backed by it.
+type SQLite struct {
+	DSN   string
+	DB    *sql.DB
+	Repos *factory.Repositories
+}
+
+// NewSQLite creates a temporary on-disk SQLite database, applies the real
+// migrations, constructs the real repositories, and registers cleanup.
+func NewSQLite(t testing.TB) *SQLite {
+	t.Helper()
+
+	fixture := &SQLite{
+		DSN: filepath.Join(t.TempDir(), "magnetar-test.db"),
+	}
+
+	fixture.open(t)
+
+	t.Cleanup(func() {
+		if err := fixture.Close(); err != nil {
+			t.Errorf("close test SQLite database: %v", err)
+		}
+	})
+
+	return fixture
+}
+
+// Reopen closes the current handle and opens the same database file again.
+// Construct new services from Repos after calling Reopen.
+func (s *SQLite) Reopen(t testing.TB) {
+	t.Helper()
+
+	if s == nil {
+		t.Fatal("SQLite test fixture is nil")
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatalf("close SQLite before reopen: %v", err)
+	}
+
+	s.open(t)
+}
+
+// Close closes the database handle. It is safe to call repeatedly.
+func (s *SQLite) Close() error {
+	if s == nil || s.DB == nil {
+		return nil
+	}
+
+	err := s.DB.Close()
+	s.DB = nil
+	s.Repos = nil
+
+	return err
+}
+
+func (s *SQLite) open(t testing.TB) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	db, err := database.OpenSQLite(ctx, database.SQLiteConfig{
+		DSN:         s.DSN,
+		PingTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("open test SQLite database: %v", err)
+	}
+
+	if err := database.MigrateSQLite(ctx, db, nil); err != nil {
+		_ = db.Close()
+		t.Fatalf("migrate test SQLite database: %v", err)
+	}
+
+	repos := &factory.Repositories{
+		Agents:         sqlite.NewAgentRepo(db),
+		AgentConfigs:   sqlite.NewAgentConfigRepo(db),
+		Sources:        sqlite.NewSourceRepo(db),
+		UploadSessions: sqlite.NewUploadSessionRepo(db),
+		ContentObjects: sqlite.NewContentObjectRepo(db),
+		Versions:       sqlite.NewIngestedVersionRepo(db),
+	}
+
+	if err := repos.Validate(); err != nil {
+		_ = db.Close()
+		t.Fatalf("validate test SQLite repositories: %v", err)
+	}
+
+	s.DB = db
+	s.Repos = repos
+}
+
+// SeedAgent inserts an active agent suitable for service and repository tests.
+func (s *SQLite) SeedAgent(t testing.TB, name string) agent.Agent {
+	t.Helper()
+
+	if s == nil || s.Repos == nil {
+		t.Fatal("SQLite test repositories are nil")
+	}
+
+	if name == "" {
+		name = "test-agent"
+	}
+
+	ctx := context.Background()
+	id := uuid.NewString()
+
+	hash := sha256.Sum256([]byte("test-credential:" + id))
+	expiresAt := time.Now().UTC().Add(24 * time.Hour)
+
+	if err := s.Repos.Agents.Create(ctx, agent.CreateAgentParams{
+		ID:                  id,
+		Name:                name,
+		CredentialExpiresAt: expiresAt,
+	}, hash[:]); err != nil {
+		t.Fatalf("seed agent: %v", err)
+	}
+
+	created, err := s.Repos.Agents.GetByID(ctx, id)
+	if err != nil {
+		t.Fatalf("load seeded agent: %v", err)
+	}
+
+	return created
+}
+
+// SeedSource inserts an enabled source owned by agentID.
+func (s *SQLite) SeedSource(
+	t testing.TB,
+	agentID string,
+	maxFileBytes int64,
+) agent.Source {
+	t.Helper()
+
+	if s == nil || s.Repos == nil {
+		t.Fatal("SQLite test repositories are nil")
+	}
+
+	if maxFileBytes <= 0 {
+		maxFileBytes = 1 << 30
+	}
+
+	source := agent.Source{
+		ID:              uuid.NewString(),
+		AgentID:         agentID,
+		Name:            "test-source",
+		RootPathLabel:   "/test-root",
+		Enabled:         true,
+		ScanIntervalSec: 300,
+		MaxFileBytes:    maxFileBytes,
+	}
+
+	if err := s.Repos.Sources.Create(
+		context.Background(),
+		agent.CreateSourceParams{
+			ID:              source.ID,
+			AgentID:         source.AgentID,
+			Name:            source.Name,
+			RootPathLabel:   source.RootPathLabel,
+			ScanIntervalSec: source.ScanIntervalSec,
+			MaxFileBytes:    source.MaxFileBytes,
+		},
+	); err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+
+	created, err := s.Repos.Sources.GetByID(
+		context.Background(),
+		source.ID,
+	)
+	if err != nil {
+		t.Fatalf("load seeded source: %v", err)
+	}
+
+	return created
+}
+```
+
+A few intentional choices:
+
+* Each test gets its own database, so tests don't share state.
+
+* We run the real migrations, not a hand-written test schema.
+
+* We construct the actual SQLite repositories.
+
+* `DB` is exposed for tests that need SQL-level inspection or deliberate database fault injection.
+
+* `Reopen` will be useful for restart/recovery tests later.
+
+### 2\. Add thin repository decorators
+
+Create `internal/testutil/decorators.go`.
+
+The key idea is that an embedded repository handles everything by default. We override only the method under test.
+
+```go
+
+package testutil
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/management"
+	"github.com/ashrixlabs/magnetar/internal/repository/factory"
+)
+
+// AgentRepositoryDecorator overrides selected operations and delegates
+// everything else to the real repository.
+type AgentRepositoryDecorator struct {
+	factory.AgentRepository
+
+	CreateFn func(
+		context.Context,
+		agent.CreateAgentParams,
+		[]byte,
+	) error
+
+	UpdateLastSeenFn func(
+		context.Context,
+		string,
+		time.Time,
+	) error
+}
+
+func (d *AgentRepositoryDecorator) Create(
+	ctx context.Context,
+	params agent.CreateAgentParams,
+	hash []byte,
+) error {
+	if d.CreateFn != nil {
+		return d.CreateFn(ctx, params, hash)
+	}
+
+	return d.AgentRepository.Create(ctx, params, hash)
+}
+
+func (d *AgentRepositoryDecorator) UpdateLastSeen(
+	ctx context.Context,
+	id string,
+	at time.Time,
+) error {
+	if d.UpdateLastSeenFn != nil {
+		return d.UpdateLastSeenFn(ctx, id, at)
+	}
+
+	return d.AgentRepository.UpdateLastSeen(ctx, id, at)
+}
+
+// AgentConfigRepositoryDecorator overrides selected configuration operations.
+type AgentConfigRepositoryDecorator struct {
+	factory.AgentConfigRepository
+
+	CreateRevisionFn func(
+		context.Context,
+		string,
+		json.RawMessage,
+	) (management.AgentConfig, error)
+
+	UpdateAppliedRevisionFn func(
+		context.Context,
+		string,
+		int64,
+	) error
+}
+
+func (d *AgentConfigRepositoryDecorator) CreateRevision(
+	ctx context.Context,
+	id string,
+	config json.RawMessage,
+) (management.AgentConfig, error) {
+	if d.CreateRevisionFn != nil {
+		return d.CreateRevisionFn(ctx, id, config)
+	}
+
+	return d.AgentConfigRepository.CreateRevision(ctx, id, config)
+}
+
+func (d *AgentConfigRepositoryDecorator) UpdateAppliedRevision(
+	ctx context.Context,
+	id string,
+	revision int64,
+) error {
+	if d.UpdateAppliedRevisionFn != nil {
+		return d.UpdateAppliedRevisionFn(ctx, id, revision)
+	}
+
+	return d.AgentConfigRepository.UpdateAppliedRevision(ctx, id, revision)
+}
+
+// UploadSessionRepositoryDecorator allows targeted upload-session failures.
+type UploadSessionRepositoryDecorator struct {
+	factory.UploadSessionRepository
+
+	InitUploadFn func(
+		context.Context,
+		ingestion.InitUploadRequest,
+		time.Time,
+		time.Duration,
+	) (ingestion.InitUploadResult, error)
+
+	GetForUploadFn func(
+		context.Context,
+		ingestion.GetUploadSessionParams,
+	) (ingestion.UploadSession, error)
+
+	AdvanceOffsetFn func(
+		context.Context,
+		ingestion.AdvanceUploadOffsetParams,
+		time.Time,
+	) error
+
+	MarkStagedFn func(
+		context.Context,
+		ingestion.MarkUploadStagedParams,
+		time.Time,
+	) error
+
+	MarkRejectedFn func(
+		context.Context,
+		ingestion.MarkUploadStagedParams,
+		time.Time,
+	) error
+
+	ListStagedFn func(
+		context.Context,
+		time.Time,
+		int,
+	) ([]ingestion.UploadSession, error)
+
+	RecordPromotionFailureFn func(
+		context.Context,
+		ingestion.RecordPromotionFailureParams,
+		time.Time,
+	) error
+}
+
+func (d *UploadSessionRepositoryDecorator) InitUpload(
+	ctx context.Context,
+	req ingestion.InitUploadRequest,
+	now time.Time,
+	ttl time.Duration,
+) (ingestion.InitUploadResult, error) {
+	if d.InitUploadFn != nil {
+		return d.InitUploadFn(ctx, req, now, ttl)
+	}
+
+	return d.UploadSessionRepository.InitUpload(ctx, req, now, ttl)
+}
+
+func (d *UploadSessionRepositoryDecorator) GetForUpload(
+	ctx context.Context,
+	params ingestion.GetUploadSessionParams,
+) (ingestion.UploadSession, error) {
+	if d.GetForUploadFn != nil {
+		return d.GetForUploadFn(ctx, params)
+	}
+
+	return d.UploadSessionRepository.GetForUpload(ctx, params)
+}
+
+func (d *UploadSessionRepositoryDecorator) AdvanceOffset(
+	ctx context.Context,
+	params ingestion.AdvanceUploadOffsetParams,
+	now time.Time,
+) error {
+	if d.AdvanceOffsetFn != nil {
+		return d.AdvanceOffsetFn(ctx, params, now)
+	}
+
+	return d.UploadSessionRepository.AdvanceOffset(ctx, params, now)
+}
+
+func (d *UploadSessionRepositoryDecorator) MarkStaged(
+	ctx context.Context,
+	params ingestion.MarkUploadStagedParams,
+	now time.Time,
+) error {
+	if d.MarkStagedFn != nil {
+		return d.MarkStagedFn(ctx, params, now)
+	}
+
+	return d.UploadSessionRepository.MarkStaged(ctx, params, now)
+}
+
+func (d *UploadSessionRepositoryDecorator) MarkRejected(
+	ctx context.Context,
+	params ingestion.MarkUploadStagedParams,
+	now time.Time,
+) error {
+	if d.MarkRejectedFn != nil {
+		return d.MarkRejectedFn(ctx, params, now)
+	}
+
+	return d.UploadSessionRepository.MarkRejected(ctx, params, now)
+}
+
+func (d *UploadSessionRepositoryDecorator) ListStaged(
+	ctx context.Context,
+	now time.Time,
+	limit int,
+) ([]ingestion.UploadSession, error) {
+	if d.ListStagedFn != nil {
+		return d.ListStagedFn(ctx, now, limit)
+	}
+
+	return d.UploadSessionRepository.ListStaged(ctx, now, limit)
+}
+
+func (d *UploadSessionRepositoryDecorator) RecordPromotionFailure(
+	ctx context.Context,
+	params ingestion.RecordPromotionFailureParams,
+	now time.Time,
+) error {
+	if d.RecordPromotionFailureFn != nil {
+		return d.RecordPromotionFailureFn(ctx, params, now)
+	}
+
+	return d.UploadSessionRepository.RecordPromotionFailure(ctx, params, now)
+}
+
+// IngestedVersionRepositoryDecorator injects failures around ledger commits.
+type IngestedVersionRepositoryDecorator struct {
+	factory.IngestedVersionRepository
+
+	CommitFn func(
+		context.Context,
+		ingestion.CommitVersionParams,
+	) error
+}
+
+func (d *IngestedVersionRepositoryDecorator) Commit(
+	ctx context.Context,
+	params ingestion.CommitVersionParams,
+) error {
+	if d.CommitFn != nil {
+		return d.CommitFn(ctx, params)
+	}
+
+	return d.IngestedVersionRepository.Commit(ctx, params)
+}
+
+var (
+	_ factory.AgentRepository = (*AgentRepositoryDecorator)(nil)
+	_ factory.AgentConfigRepository = (*AgentConfigRepositoryDecorator)(nil)
+	_ factory.UploadSessionRepository = (*UploadSessionRepositoryDecorator)(nil)
+	_ factory.IngestedVersionRepository = (*IngestedVersionRepositoryDecorator)(nil)
+)
+```
+
+This is deliberately not a second repository implementation. The embedded repository supplies the real behavior; hooks let us alter one boundary.
+
+For example, an injected database failure:
+
+```go
+repoErr := errors.New("injected database failure")
+
+repo := &testutil.UploadSessionRepositoryDecorator{
+    UploadSessionRepository: db.Repos.UploadSessions,
+    InitUploadFn: func(
+        ctx context.Context,
+        req ingestion.InitUploadRequest,
+        now time.Time,
+        ttl time.Duration,
+    ) (ingestion.InitUploadResult, error) {
+        return ingestion.InitUploadResult{}, repoErr
+    },
+}
+```
+
+That is much smaller and safer than implementing every repository method in a fake.
+
+### 3\. Migrate `uploadstart` tests
+
+Replace `internal/ingestion/uploadstart/uploadstart_test.go` with this.
+
+Notice that the old `uploadRepoStub` disappears. The successful test now exercises the actual SQLite upload-session repository, including creation and resumption.
+
+```go
+
+package uploadstart
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/testutil"
+	"github.com/google/uuid"
+)
+
+func validInitUploadRequest() ingestion.InitUploadRequest {
+	return ingestion.InitUploadRequest{
+		RelativePath:          "documents/report.pdf",
+		ObservationGeneration: 1,
+		ExpectedSize:          1024,
+		ExpectedSHA256:        make([]byte, 32),
+	}
+}
+
+func TestUploadStart_OpenOrResumeUpload_UsesSQLiteRepository(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	ag := db.SeedAgent(t, "edge-01")
+	source := db.SeedSource(t, ag.ID, 10*1024)
+
+	now := time.Date(
+		2026, 11, 30, 12, 0, 0, 0, time.UTC,
+	)
+	ttl := 30 * time.Minute
+
+	svc, err := NewUploadStartService(
+		db.Repos.UploadSessions,
+		ttl,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc.now = func() time.Time {
+		return now
+	}
+
+	req := validInitUploadRequest()
+	req.AgentID = ag.ID
+	req.SourceID = source.ID
+
+	first, err := svc.OpenOrResumeUpload(
+		context.Background(),
+		req,
+	)
+	if err != nil {
+		t.Fatalf("first OpenOrResumeUpload: %v", err)
+	}
+
+	if first.Disposition != ingestion.InitUploadNewSession {
+		t.Fatalf("first disposition = %v, want new session", first.Disposition)
+	}
+
+	if first.Session == nil {
+		t.Fatal("expected new upload session")
+	}
+
+	if _, err := uuid.Parse(first.Session.ID); err != nil {
+		t.Fatalf("session ID is not a UUID: %v", err)
+	}
+
+	if first.Session.AgentID != ag.ID ||
+		first.Session.SourceID != source.ID {
+		t.Fatalf("session ownership mismatch: %+v", first.Session)
+	}
+
+	if first.Session.State != ingestion.UploadStateUploading {
+		t.Fatalf("session state = %s, want UPLOADING", first.Session.State)
+	}
+
+	if !first.Session.ExpiresAt.Equal(now.Add(ttl)) {
+		t.Fatalf(
+			"session expiry = %v, want %v",
+			first.Session.ExpiresAt,
+			now.Add(ttl),
+		)
+	}
+
+	second, err := svc.OpenOrResumeUpload(
+		context.Background(),
+		req,
+	)
+	if err != nil {
+		t.Fatalf("resume OpenOrResumeUpload: %v", err)
+	}
+
+	if second.Disposition != ingestion.InitUploadResumedSession {
+		t.Fatalf(
+			"second disposition = %v, want resumed session",
+			second.Disposition,
+		)
+	}
+
+	if second.Session == nil ||
+		second.Session.ID != first.Session.ID {
+		t.Fatalf(
+			"resumed session = %+v, want session %s",
+			second.Session,
+			first.Session.ID,
+		)
+	}
+}
+
+func TestUploadStart_RejectsInvalidRequestBeforeRepository(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	calls := 0
+
+	repo := &testutil.UploadSessionRepositoryDecorator{
+		UploadSessionRepository: db.Repos.UploadSessions,
+		InitUploadFn: func(
+			context.Context,
+			ingestion.InitUploadRequest,
+			time.Time,
+			time.Duration,
+		) (ingestion.InitUploadResult, error) {
+			calls++
+			return ingestion.InitUploadResult{},
+				errors.New("must not be called")
+		},
+	}
+
+	svc, err := NewUploadStartService(repo, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := validInitUploadRequest()
+	req.AgentID = "authenticated-agent"
+	req.ExpectedSize = -1
+
+	_, err = svc.OpenOrResumeUpload(
+		context.Background(),
+		req,
+	)
+
+	if !errors.Is(err, ingestion.ErrInvalidUploadRequest) {
+		t.Fatalf("error = %v, want ErrInvalidUploadRequest", err)
+	}
+
+	if calls != 0 {
+		t.Fatalf("repository calls = %d, want 0", calls)
+	}
+}
+
+func TestUploadStart_RejectsMissingAgentBeforeRepository(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	calls := 0
+
+	repo := &testutil.UploadSessionRepositoryDecorator{
+		UploadSessionRepository: db.Repos.UploadSessions,
+		InitUploadFn: func(
+			context.Context,
+			ingestion.InitUploadRequest,
+			time.Time,
+			time.Duration,
+		) (ingestion.InitUploadResult, error) {
+			calls++
+			return ingestion.InitUploadResult{},
+				errors.New("must not be called")
+		},
+	}
+
+	svc, err := NewUploadStartService(repo, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = svc.OpenOrResumeUpload(
+		context.Background(),
+		validInitUploadRequest(),
+	)
+
+	if !errors.Is(err, ingestion.ErrInvalidUploadRequest) {
+		t.Fatalf("error = %v, want ErrInvalidUploadRequest", err)
+	}
+
+	if calls != 0 {
+		t.Fatalf("repository calls = %d, want 0", calls)
+	}
+}
+
+func TestUploadStart_RejectsInvalidSessionTTL(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	_, err := NewUploadStartService(
+		db.Repos.UploadSessions,
+		0,
+	)
+	if err == nil {
+		t.Fatal("expected invalid TTL error")
+	}
+}
+
+func TestUploadStart_PropagatesRepositoryError(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	ag := db.SeedAgent(t, "edge-01")
+	source := db.SeedSource(t, ag.ID, 10*1024)
+
+	repoErr := errors.New("injected database failure")
+
+	repo := &testutil.UploadSessionRepositoryDecorator{
+		UploadSessionRepository: db.Repos.UploadSessions,
+		InitUploadFn: func(
+			context.Context,
+			ingestion.InitUploadRequest,
+			time.Time,
+			time.Duration,
+		) (ingestion.InitUploadResult, error) {
+			return ingestion.InitUploadResult{}, repoErr
+		},
+	}
+
+	svc, err := NewUploadStartService(repo, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := validInitUploadRequest()
+	req.AgentID = ag.ID
+	req.SourceID = source.ID
+
+	_, err = svc.OpenOrResumeUpload(
+		context.Background(),
+		req,
+	)
+
+	if !errors.Is(err, repoErr) {
+		t.Fatalf("error = %v, want injected error", err)
+	}
+}
+```
+
+### 4\. Migrate the agent service tests
+
+Change the test package from:
+
+```go
+package agent
+```
+
+to:
+
+```go
+package agent_test
+```
+
+This is necessary because `testutil` imports the production `agent` package. Keeping tests inside `package agent` while importing `testutil` would create an import cycle.
+
+Use a dot import for the exported agent API:
+
+```go
+. "github.com/ashrixlabs/magnetar/internal/agent"
+```
+
+The important replacements are:
+
+Successful creation:
+
+```go
+func TestAgentService_Create_PersistsWithSQLite(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	issuer := NewAgentService(
+		db.Repos.Agents,
+		config.DefaultConfig().Agent,
+	)
+
+	result, err := issuer.Create(
+		context.Background(),
+		"office-edge-01",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stored, err := db.Repos.Agents.GetByID(
+		context.Background(),
+		result.ID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if stored.Name != result.Name {
+		t.Fatalf("stored name = %q, want %q", stored.Name, result.Name)
+	}
+
+	if !bytes.Equal(stored.CredentialHash, result.CredentialHash) {
+		t.Fatal("stored credential hash does not match issued verifier")
+	}
+
+	verifier, err := CredentialHash(result.CredentialText)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(stored.CredentialHash, verifier) {
+		t.Fatal("credential verifier mismatch")
+	}
+}
+```
+
+Repository failure:
+
+```go
+func TestAgentService_Create_PropagatesRepositoryFailure(t *testing.T) {
+	db := testutil.NewSQLite(t)
+
+	repoErr := errors.New("injected database failure")
+
+	decorated := &testutil.AgentRepositoryDecorator{
+		AgentRepository: db.Repos.Agents,
+		CreateFn: func(
+			context.Context,
+			agent.CreateAgentParams,
+			[]byte,
+		) error {
+			return repoErr
+		},
+	}
+
+	issuer := NewAgentService(
+		decorated,
+		config.DefaultConfig().Agent,
+	)
+
+	result, err := issuer.Create(
+		context.Background(),
+		"office-edge-01",
+	)
+
+	if !errors.Is(err, repoErr) {
+		t.Fatalf("error = %v, want injected failure", err)
+	}
+
+	if result.CredentialText != "" {
+		t.Fatal("credential retur

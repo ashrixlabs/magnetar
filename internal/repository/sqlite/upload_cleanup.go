@@ -6,8 +6,7 @@ import (
 	"errors"
 	"time"
 
-	// "github.com/ashrixlabs/magnetar/internal/reconciliation"
-	"github.com/ashrixlabs/magnetar/internal/background/reconciliation"
+	"github.com/ashrixlabs/magnetar/internal/background/cleanup"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 )
@@ -67,7 +66,7 @@ func (r *UploadSessionRepo) ListStagingCleanupCandidates(
 	olderThan time.Time,
 	afterID string,
 	limit int,
-) ([]reconciliation.StagingCleanupCandidate, error) {
+) ([]cleanup.StagingCleanupCandidate, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -101,10 +100,10 @@ func (r *UploadSessionRepo) ListStagingCleanupCandidates(
 	}
 	defer rows.Close()
 
-	candidates := make([]reconciliation.StagingCleanupCandidate, 0, limit)
+	candidates := make([]cleanup.StagingCleanupCandidate, 0, limit)
 
 	for rows.Next() {
-		var candidate reconciliation.StagingCleanupCandidate
+		var candidate cleanup.StagingCleanupCandidate
 
 		if err := rows.Scan(&candidate.ID, &candidate.State); err != nil {
 			return nil, err
