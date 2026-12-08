@@ -1,6 +1,8 @@
 # Magnetar
 
-![Magnetar logo](docs/assets/logo.png)
+<p align="center">
+  <img src="docs/assets/logo.png" alt="Magnetar logo" width="320">
+</p>
 
 **Magnetar is a Go-based file ingestion platform for collecting files from distributed environments and storing verified, versioned content centrally.**
 
