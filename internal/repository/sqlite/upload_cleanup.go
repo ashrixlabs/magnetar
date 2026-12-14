@@ -20,8 +20,10 @@ func (r *UploadSessionRepo) ExpireUploads(
 		return 0, nil
 	}
 
-	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
+	if r.writeMu != nil {
+		r.writeMu.Lock()
+		defer r.writeMu.Unlock()
+	}
 
 	const query = `
 		UPDATE upload_sessions
@@ -125,8 +127,10 @@ func (r *UploadSessionRepo) MarkStagingDeleted(
 	expectedState ingestion.UploadState,
 	now time.Time,
 ) error {
-	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
+	if r.writeMu != nil {
+		r.writeMu.Lock()
+		defer r.writeMu.Unlock()
+	}
 
 	const updateQuery = `
 		UPDATE upload_sessions

@@ -44,7 +44,8 @@ func seedSource(t *testing.T, ctx context.Context, h *SharedRepoForDBBackends, r
 func runSourceSuite(t *testing.T, newHarness func(t *testing.T) *SharedRepoForDBBackends) {
 	h := newHarness(t)
 	ctx := context.Background()
-	agentID, _ := seedAgent(t, ctx, h, h.Repos, "src-agent")
+	created, _ := seedAgent(t, ctx, h, h.Repos, "src-agent")
+	agentID := created.ID
 
 	s1 := agent.CreateSourceParams{
 		ID:              uuid.NewString(),

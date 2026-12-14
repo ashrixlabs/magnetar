@@ -11,3 +11,7 @@ cmd/*/docs
 *.db
 *.sqlite
 *.sqlite3
+cmd/magnetar-agent/agent.yaml
+cmd/magnetar-agent/payloads/generated/
+cmd/magnetar-agent/
+tests/

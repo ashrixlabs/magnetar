@@ -30,7 +30,7 @@ func createAgentConfigTestAgent(
 	agentID := uuid.New().String()
 	hash := sha256.Sum256([]byte(uuid.New().String()))
 
-	err := repos.Agents.Create(ctx, agent.CreateAgentParams{
+	_, err := repos.Agents.Create(ctx, agent.CreateAgentParams{
 		ID:   agentID,
 		Name: "agent-config-integration-test",
 	}, hash[:])

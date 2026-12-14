@@ -11,7 +11,7 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/repository"
 )
 
-func (r *UploadSessionRepo) ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error) {
+func (r *UploadSessionRepo) ListActiveUploadForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error) {
 	const query = `
 		SELECT
 			CAST(id AS TEXT),
@@ -22,6 +22,8 @@ func (r *UploadSessionRepo) ListForRecovery(ctx context.Context) ([]ingestion.Re
 			expires_at,
 			staging_key
 		FROM upload_sessions
+		WHERE state IN ('UPLOADING', 'STAGED')
+		AND staging_deleted_at IS NULL
 		ORDER BY created_at ASC, id ASC
 	`
 

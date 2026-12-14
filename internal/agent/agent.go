@@ -77,7 +77,7 @@ type Source struct {
 }
 
 type AgentRepository interface {
-	Create(ctx context.Context, params CreateAgentParams, credentialHash []byte) error
+	Create(ctx context.Context, params CreateAgentParams, credentialHash []byte) (Agent, error)
 	GetByID(ctx context.Context, id string) (Agent, error)
 	GetByCredentialHash(ctx context.Context, hash []byte) (Agent, error)
 	RotateCredential(ctx context.Context, params RotateAgentCredentialParams) error

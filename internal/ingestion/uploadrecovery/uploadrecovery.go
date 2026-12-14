@@ -12,7 +12,7 @@ import (
 )
 
 type UploadRecoveryRepository interface {
-	ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error)
+	ListActiveUploadForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error)
 
 	// ResetOffsetForRecovery resets durable_offset to zero only if the
 	// session is still UPLOADING and its offset still equals expectedOffset.
@@ -53,7 +53,7 @@ func (r *UploadRecovery) Recover(ctx context.Context) (UploadRecoveryResult, err
 
 	// Fetch PostgreSQL state before touching the staging directory.
 	// If PostgreSQL is unavailable, we must not classify files as orphans.
-	sessions, err := r.repo.ListForRecovery(ctx)
+	sessions, err := r.repo.ListActiveUploadForRecovery(ctx)
 	if err != nil {
 		return result, fmt.Errorf("list upload sessions for recovery: %w", err)
 	}
@@ -109,13 +109,6 @@ func (r *UploadRecovery) Recover(ctx context.Context) (UploadRecoveryResult, err
 
 		case ingestion.UploadStateStaged:
 			result.StagedSessions = append(result.StagedSessions, session)
-
-		case ingestion.UploadStateCommitted,
-			ingestion.UploadStateExpired,
-			ingestion.UploadStateSuperseded,
-			ingestion.UploadStateRejected:
-			// Retain any corresponding file. Retention cleanup is a
-			// separate concern and must not be mixed into recovery.
 
 		default:
 			return result, fmt.Errorf(

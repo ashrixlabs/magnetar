@@ -242,7 +242,11 @@ func (f *UploadFinalizeService) finalize(ctx context.Context, params ingestion.F
 	}
 	actual := h.Sum(nil)
 
-	claim := ingestion.MarkUploadStagedParams{AgentID: params.AgentID, SessionID: params.SessionID, ExpectedSHA256: session.ExpectedSHA256}
+	claim := ingestion.MarkUploadStagedParams{
+		AgentID:        params.AgentID,
+		SessionID:      params.SessionID,
+		ExpectedSHA256: session.ExpectedSHA256,
+	}
 	if !equalDigest(actual, session.ExpectedSHA256) {
 		if err := f.repo.MarkRejected(ctx, claim, f.now()); err != nil {
 			return fmt.Errorf("mark integrity failure rejected: %w", err)

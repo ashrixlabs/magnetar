@@ -16,7 +16,7 @@ import (
 
 // AgentRepository defines persistence operations for registered edge agents.
 type AgentRepository interface {
-	Create(ctx context.Context, params agent.CreateAgentParams, credentialHash []byte) error
+	Create(ctx context.Context, params agent.CreateAgentParams, credentialHash []byte) (agent.Agent, error)
 	GetByID(ctx context.Context, id string) (agent.Agent, error)
 	GetByCredentialHash(ctx context.Context, hash []byte) (agent.Agent, error)
 	RotateCredential(ctx context.Context, params agent.RotateAgentCredentialParams) error
@@ -50,7 +50,7 @@ type UploadSessionRepository interface {
 	MarkStaged(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error
 	MarkRejected(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error
 
-	ListForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error)
+	ListActiveUploadForRecovery(ctx context.Context) ([]ingestion.RecoverableUpload, error)
 
 	// ResetOffsetForRecovery resets durable_offset to zero only if the
 	// session is still UPLOADING and its offset still equals expectedOffset.

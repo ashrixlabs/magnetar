@@ -3,95 +3,111 @@ package orchestration
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"io"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/uploadcommit"
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
-	"github.com/ashrixlabs/magnetar/internal/storage/staging"
+	"github.com/ashrixlabs/magnetar/internal/testutil"
+	"github.com/google/uuid"
 )
 
-type committedUploadRepo struct {
-	ingestion.UploadRepository
-}
+func createCommittedUpload(t *testing.T, db testutil.TestDB, agentID, sourceID string) ingestion.UploadSession {
+	t.Helper()
 
-func (committedUploadRepo) GetForUpload(
-	context.Context,
-	ingestion.GetUploadSessionParams,
-) (ingestion.UploadSession, error) {
-	return ingestion.UploadSession{State: ingestion.UploadStateCommitted}, nil
-}
-
-type stagedUploadRepo struct {
-	ingestion.UploadRepository
-	ingestion.IngestedVersionRepository
-
-	session     ingestion.UploadSession
-	commitCalls int
-	mu          sync.Mutex
-}
-
-// RecordPromotionFailure implements [upload_commit.stagedUploadRepository].
-func (r *stagedUploadRepo) RecordPromotionFailure(ctx context.Context, params ingestion.RecordPromotionFailureParams, now time.Time) error {
-	panic("unimplemented")
-}
-
-func (r *stagedUploadRepo) GetForUpload(
-	context.Context,
-	ingestion.GetUploadSessionParams,
-) (ingestion.UploadSession, error) {
-	return r.session, nil
-}
-
-func (*stagedUploadRepo) ListStaged(context.Context, time.Time, int) ([]ingestion.UploadSession, error) {
-	return nil, nil
-}
-
-func (r *stagedUploadRepo) Commit(context.Context, ingestion.CommitVersionParams) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.commitCalls++
-	return nil
-}
-
-func (*stagedUploadRepo) GetLatest(context.Context, string, string) (ingestion.IngestedVersion, error) {
-	return ingestion.IngestedVersion{}, nil
-}
-
-func (*stagedUploadRepo) ListByPath(context.Context, string, string, int) ([]ingestion.IngestedVersion, error) {
-	return nil, nil
-}
-
-type testObjectStore struct{}
-
-func (testObjectStore) Verify(context.Context, string, []byte, int64) (bool, error) {
-	return false, nil
-}
-
-func (testObjectStore) Put(
-	_ context.Context,
-	key string,
-	reader io.Reader,
-	size int64,
-	hash []byte,
-) (s3.ObjectInfo, error) {
-	if _, err := io.Copy(io.Discard, reader); err != nil {
-		return s3.ObjectInfo{}, err
+	now := time.Now().UTC()
+	content := []byte("committed upload:" + uuid.NewString())
+	hash := sha256.Sum256(content)
+	created, err := db.Repositories().UploadSessions.InitUpload(
+		context.Background(),
+		ingestion.InitUploadRequest{
+			AgentID:               agentID,
+			SourceID:              sourceID,
+			RelativePath:          "orchestration/committed.bin",
+			ObservationGeneration: 1,
+			ExpectedSize:          int64(len(content)),
+			ExpectedSHA256:        hash[:],
+		},
+		now,
+		time.Hour,
+	)
+	if err != nil {
+		t.Fatalf("initialize committed upload: %v", err)
 	}
-	return s3.ObjectInfo{Key: key, Size: size}, nil
+	if created.Disposition != ingestion.InitUploadNewSession || created.Session == nil {
+		t.Fatalf("initialize committed upload returned %+v, want a new session", created)
+	}
+	session := created.Session
+	if err := db.Repositories().UploadSessions.AdvanceOffset(
+		context.Background(),
+		ingestion.AdvanceUploadOffsetParams{
+			AgentID:        agentID,
+			SessionID:      session.ID,
+			ExpectedOffset: 0,
+			NewOffset:      int64(len(content)),
+		},
+		now,
+	); err != nil {
+		t.Fatalf("advance committed upload offset: %v", err)
+	}
+	if err := db.Repositories().UploadSessions.MarkStaged(
+		context.Background(),
+		ingestion.MarkUploadStagedParams{
+			AgentID:        agentID,
+			SessionID:      session.ID,
+			ExpectedSHA256: hash[:],
+		},
+		now,
+	); err != nil {
+		t.Fatalf("mark upload staged: %v", err)
+	}
+	objectKey, err := s3.ObjectKey(hash[:])
+	if err != nil {
+		t.Fatalf("build object key: %v", err)
+	}
+	if err := db.Repositories().Versions.Commit(
+		context.Background(),
+		ingestion.CommitVersionParams{
+			SessionID:             session.ID,
+			AgentID:               agentID,
+			SourceID:              sourceID,
+			RelativePath:          session.RelativePath,
+			ObservationGeneration: session.ObservationGeneration,
+			SizeBytes:             int64(len(content)),
+			ContentSHA256:         hash[:],
+			ObjectKey:             objectKey,
+			Now:                   now,
+		},
+	); err != nil {
+		t.Fatalf("commit upload: %v", err)
+	}
+
+	committed, err := db.Repositories().UploadSessions.GetForUpload(
+		context.Background(),
+		ingestion.GetUploadSessionParams{AgentID: agentID, SessionID: session.ID},
+	)
+	if err != nil {
+		t.Fatalf("load committed upload: %v", err)
+	}
+	return committed
 }
 
 func TestFinalizeUploadCommittedSessionIsIdempotent(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	agent := db.SeedAgent(t, "orchestration-committed-agent")
+	source := db.SeedSource(t, agent.ID, 1<<30)
+	session := createCommittedUpload(t, db, agent.ID, source.ID)
+
 	service := &IngestionOrchestrationService{
-		uploadRepo: committedUploadRepo{},
+		uploadRepo: db.Repositories().UploadSessions,
 	}
 
 	err := service.FinalizeUpload(context.Background(), ingestion.FinalizeUploadParams{
-		AgentID:   "agent-1",
-		SessionID: "session-1",
+		AgentID:   agent.ID,
+		SessionID: session.ID,
 	})
 	if err != nil {
 		t.Fatalf("retrying finalization of committed session: %v", err)
@@ -99,54 +115,101 @@ func TestFinalizeUploadCommittedSessionIsIdempotent(t *testing.T) {
 }
 
 func TestFinalizeUploadPromotesStagedSession(t *testing.T) {
-	content := []byte("staged upload")
+	objectStore := testutil.NewObjectStore(t)
+	db := testutil.NewTestDB(t)
+	agent := db.SeedAgent(t, "orchestration-staged-agent")
+	source := db.SeedSource(t, agent.ID, 1<<30)
+	stagingFixture := testutil.NewStaging(t)
+	content := []byte("staged upload:" + uuid.NewString())
 	hash := sha256.Sum256(content)
-	repo := &stagedUploadRepo{
-		session: ingestion.UploadSession{
-			ID:             "11111111-1111-4111-8111-111111111111",
-			AgentID:        "agent-1",
-			SourceID:       "source-1",
-			RelativePath:   "file.txt",
-			ExpectedSize:   int64(len(content)),
-			ExpectedSHA256: hash[:],
-			State:          ingestion.UploadStateStaged,
+	now := time.Now().UTC()
+	created, err := db.Repositories().UploadSessions.InitUpload(
+		context.Background(),
+		ingestion.InitUploadRequest{
+			AgentID:               agent.ID,
+			SourceID:              source.ID,
+			RelativePath:          "orchestration/staged.bin",
+			ObservationGeneration: 1,
+			ExpectedSize:          int64(len(content)),
+			ExpectedSHA256:        hash[:],
 		},
-	}
-	stagingStorage, err := staging.NewFilesystem(t.TempDir())
+		now,
+		time.Hour,
+	)
 	if err != nil {
-		t.Fatalf("create staging storage: %v", err)
+		t.Fatalf("initialize staged upload: %v", err)
 	}
-	t.Cleanup(func() {
-		if err := stagingStorage.Close(); err != nil {
-			t.Errorf("close staging storage: %v", err)
-		}
-	})
-	file, err := stagingStorage.Create(repo.session.ID)
+	if created.Disposition != ingestion.InitUploadNewSession || created.Session == nil {
+		t.Fatalf("initialize staged upload returned %+v, want a new session", created)
+	}
+	session := created.Session
+
+	file, err := stagingFixture.FS.Create(session.ID)
 	if err != nil {
 		t.Fatalf("create staged file: %v", err)
 	}
-	if _, err := file.WriteAt(content, 0); err != nil {
+	written, writeErr := file.WriteAt(content, 0)
+	if writeErr == nil && written != len(content) {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	closeErr := file.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
 		t.Fatalf("write staged file: %v", err)
 	}
-	if err := file.Sync(); err != nil {
-		t.Fatalf("sync staged file: %v", err)
+	if err := db.Repositories().UploadSessions.AdvanceOffset(
+		context.Background(),
+		ingestion.AdvanceUploadOffsetParams{
+			AgentID:        agent.ID,
+			SessionID:      session.ID,
+			ExpectedOffset: 0,
+			NewOffset:      int64(len(content)),
+		},
+		now,
+	); err != nil {
+		t.Fatalf("advance staged upload offset: %v", err)
 	}
-	if err := file.Close(); err != nil {
-		t.Fatalf("close staged file: %v", err)
+	if err := db.Repositories().UploadSessions.MarkStaged(
+		context.Background(),
+		ingestion.MarkUploadStagedParams{
+			AgentID:        agent.ID,
+			SessionID:      session.ID,
+			ExpectedSHA256: hash[:],
+		},
+		now,
+	); err != nil {
+		t.Fatalf("mark upload staged: %v", err)
 	}
+
+	objects := objectStore.Decorator()
+	objectKey := ""
+	objects.PutFn = func(ctx context.Context, key string, body io.Reader, size int64, digest []byte) (s3.ObjectInfo, error) {
+		objectKey = key
+		return objectStore.Store.Put(ctx, key, body, size, digest)
+	}
+	t.Cleanup(func() {
+		if objectKey == "" {
+			return
+		}
+		if err := objectStore.Store.Delete(context.Background(), objectKey); err != nil {
+			t.Errorf("delete promoted test object %q: %v", objectKey, err)
+		}
+	})
 
 	committer, err := uploadcommit.NewUploadCommitService(
 		context.Background(),
-		repo,
-		repo,
-		stagingStorage,
-		testObjectStore{},
+		db.Repositories().Versions,
+		db.Repositories().UploadSessions,
+		stagingFixture.FS,
+		objects,
 		1,
 		1,
 		uploadcommit.SchedulerConfig{
 			BatchSize:     1,
-			ScanInterval:  1,
-			RetryInterval: 1,
+			ScanInterval:  time.Hour,
+			RetryInterval: time.Millisecond,
 		},
 	)
 	if err != nil {
@@ -155,19 +218,27 @@ func TestFinalizeUploadPromotesStagedSession(t *testing.T) {
 	t.Cleanup(committer.Close)
 
 	service := &IngestionOrchestrationService{
-		uploadRepo: repo,
+		uploadRepo: db.Repositories().UploadSessions,
 		committer:  committer,
 	}
 	if err := service.FinalizeUpload(context.Background(), ingestion.FinalizeUploadParams{
-		AgentID:   repo.session.AgentID,
-		SessionID: repo.session.ID,
+		AgentID:   agent.ID,
+		SessionID: session.ID,
 	}); err != nil {
 		t.Fatalf("finalize staged upload: %v", err)
 	}
 
-	repo.mu.Lock()
-	defer repo.mu.Unlock()
-	if repo.commitCalls != 1 {
-		t.Fatalf("expected one version commit, got %d", repo.commitCalls)
+	finalized, err := db.Repositories().UploadSessions.GetForUpload(
+		context.Background(),
+		ingestion.GetUploadSessionParams{AgentID: agent.ID, SessionID: session.ID},
+	)
+	if err != nil {
+		t.Fatalf("load finalized upload: %v", err)
+	}
+	if finalized.State != ingestion.UploadStateCommitted {
+		t.Fatalf("finalized upload state = %s, want COMMITTED", finalized.State)
+	}
+	if objectKey == "" {
+		t.Fatal("expected content object to be uploaded")
 	}
 }

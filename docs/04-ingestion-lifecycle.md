@@ -76,6 +76,12 @@ Incomplete, missing, unreadable, or mismatched content must not be committed.
 
 Finalization is designed to be retryable. A duplicate request must not create duplicate logical commits or resurrect a terminal session.
 
+The current `FinalizeUpload` RPC waits for verification and staging to finish.
+Its successful response does not imply that object promotion or the logical
+database commit has completed. The one-shot agent therefore records
+`FINALIZE_ACKNOWLEDGED` as a local state rather than treating it as
+`COMMITTED`.
+
 ## 5. Commit
 
 A commit worker processes `STAGED` sessions.

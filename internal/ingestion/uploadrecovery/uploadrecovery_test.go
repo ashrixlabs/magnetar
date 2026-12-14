@@ -2,393 +2,324 @@ package uploadrecovery
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
-	"io"
 	"os"
-
-	// "path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
+	"github.com/ashrixlabs/magnetar/internal/testutil"
+	"github.com/google/uuid"
 )
 
-const (
-	recoverySessionA = "11111111-1111-4111-8111-111111111111"
-	recoverySessionB = "22222222-2222-4222-8222-222222222222"
-	recoverySessionC = "33333333-3333-4333-8333-333333333333"
-)
-
-type recoveryFileInfo struct {
-	name string
-	size int64
-	mode os.FileMode
+type recoveryFixture struct {
+	db         testutil.TestDB
+	staging    *testutil.Staging
+	storage    *testutil.StagingDecorator
+	decorated  *testutil.DecoratedRepositories
+	service    *UploadRecovery
+	agentID    string
+	sourceID   string
+	resetErr   error
+	resetCalls int
 }
 
-func (i recoveryFileInfo) Name() string       { return i.name }
-func (i recoveryFileInfo) Size() int64        { return i.size }
-func (i recoveryFileInfo) Mode() os.FileMode  { return i.mode }
-func (i recoveryFileInfo) ModTime() time.Time { return time.Time{} }
-func (i recoveryFileInfo) IsDir() bool        { return i.mode.IsDir() }
-func (i recoveryFileInfo) Sys() any           { return nil }
+func newRecoveryFixture(t *testing.T) *recoveryFixture {
+	t.Helper()
 
-type recoveryTestFile struct {
-	data        []byte
-	truncateErr error
-	syncErr     error
-	statErr     error
-	closeErr    error
-	closed      bool
-}
-
-func (f *recoveryTestFile) ReadAt(p []byte, off int64) (int, error) {
-	if off < 0 {
-		return 0, errors.New("negative offset")
+	db := testutil.NewTestDB(t)
+	agent := db.SeedAgent(t, "upload-recovery-agent")
+	source := db.SeedSource(t, agent.ID, 1<<30)
+	stagingFixture := testutil.NewStaging(t)
+	fixture := &recoveryFixture{
+		db:        db,
+		staging:   stagingFixture,
+		storage:   stagingFixture.Decorator(),
+		decorated: db.Decorated(),
+		agentID:   agent.ID,
+		sourceID:  source.ID,
 	}
-	if off >= int64(len(f.data)) {
-		return 0, io.EOF
-	}
-
-	n := copy(p, f.data[off:])
-	if n < len(p) {
-		return n, io.EOF
-	}
-	return n, nil
-}
-
-func (f *recoveryTestFile) WriteAt(p []byte, off int64) (int, error) {
-	if off < 0 {
-		return 0, errors.New("negative offset")
-	}
-
-	end := off + int64(len(p))
-	if end > int64(len(f.data)) {
-		f.data = append(f.data, make([]byte, end-int64(len(f.data)))...)
-	}
-	copy(f.data[off:end], p)
-	return len(p), nil
-}
-
-func (f *recoveryTestFile) Sync() error {
-	return f.syncErr
-}
-
-func (f *recoveryTestFile) Truncate(size int64) error {
-	if f.truncateErr != nil {
-		return f.truncateErr
-	}
-	if size < 0 {
-		return errors.New("negative truncate size")
-	}
-
-	if size <= int64(len(f.data)) {
-		f.data = f.data[:size]
-		return nil
-	}
-
-	f.data = append(f.data, make([]byte, size-int64(len(f.data)))...)
-	return nil
-}
-
-func (f *recoveryTestFile) Stat() (os.FileInfo, error) {
-	if f.statErr != nil {
-		return nil, f.statErr
-	}
-
-	return recoveryFileInfo{
-		name: "staging-file",
-		size: int64(len(f.data)),
-		mode: 0600,
-	}, nil
-}
-
-func (f *recoveryTestFile) Close() error {
-	f.closed = true
-	return f.closeErr
-}
-
-type recoveryTestStorage struct {
-	files     map[string]*recoveryTestFile
-	listErr   error
-	removeErr error
-	totalErr  error
-}
-
-func newRecoveryTestStorage() *recoveryTestStorage {
-	return &recoveryTestStorage{
-		files: make(map[string]*recoveryTestFile),
-	}
-}
-
-func (s *recoveryTestStorage) Create(id string) (staging.File, error) {
-	if _, exists := s.files[id]; exists {
-		return nil, os.ErrExist
-	}
-
-	file := &recoveryTestFile{}
-	s.files[id] = file
-	return file, nil
-}
-
-func (s *recoveryTestStorage) Open(id string) (staging.File, error) {
-	file, exists := s.files[id]
-	if !exists {
-		return nil, staging.ErrStagingFileMissing
-	}
-	return file, nil
-}
-
-func (s *recoveryTestStorage) Remove(id string) error {
-	if s.removeErr != nil {
-		return s.removeErr
-	}
-	delete(s.files, id)
-	return nil
-}
-
-func (s *recoveryTestStorage) Close() error {
-	return nil
-}
-
-func (s *recoveryTestStorage) List() ([]staging.Entry, error) {
-	if s.listErr != nil {
-		return nil, s.listErr
-	}
-
-	entries := make([]staging.Entry, 0, len(s.files))
-	for id := range s.files {
-		entries = append(entries, staging.Entry{SessionID: id})
-	}
-	return entries, nil
-}
-
-func (s *recoveryTestStorage) TotalSize() (int64, error) {
-	if s.totalErr != nil {
-		return 0, s.totalErr
-	}
-
-	var total int64
-	for _, file := range s.files {
-		total += int64(len(file.data))
-	}
-	return total, nil
-}
-
-type recoveryTestRepo struct {
-	sessions []ingestion.RecoverableUpload
-	listErr  error
-	resetErr error
-	resets   []string
-}
-
-func (r *recoveryTestRepo) ListForRecovery(
-	ctx context.Context,
-) ([]ingestion.RecoverableUpload, error) {
-	if r.listErr != nil {
-		return nil, r.listErr
-	}
-
-	out := make([]ingestion.RecoverableUpload, len(r.sessions))
-	copy(out, r.sessions)
-	return out, nil
-}
-
-func (r *recoveryTestRepo) ResetOffsetForRecovery(
-	ctx context.Context,
-	sessionID string,
-	expectedOffset int64,
-	now time.Time,
-) error {
-	if r.resetErr != nil {
-		return r.resetErr
-	}
-
-	for i := range r.sessions {
-		session := &r.sessions[i]
-		if session.ID != sessionID {
-			continue
+	fixture.decorated.UploadSessions.ListActiveUploadForRecoveryFn = fixture.listActiveUploads
+	fixture.decorated.UploadSessions.ResetOffsetForRecoveryFn = func(
+		ctx context.Context,
+		sessionID string,
+		expectedOffset int64,
+		now time.Time,
+	) error {
+		fixture.resetCalls++
+		if fixture.resetErr != nil {
+			return fixture.resetErr
 		}
+		return db.Repositories().UploadSessions.ResetOffsetForRecovery(ctx, sessionID, expectedOffset, now)
+	}
+	fixture.service = NewUploadRecovery(
+		fixture.decorated.Repositories().UploadSessions,
+		fixture.storage,
+	)
+	return fixture
+}
 
-		if session.State != ingestion.UploadStateUploading {
-			return ingestion.ErrUploadSessionNotActive
+func (f *recoveryFixture) listActiveUploads(ctx context.Context) ([]ingestion.RecoverableUpload, error) {
+	sessions, err := f.db.Repositories().UploadSessions.ListActiveUploadForRecovery(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	owned := make([]ingestion.RecoverableUpload, 0, len(sessions))
+	for _, session := range sessions {
+		if session.AgentID == f.agentID {
+			owned = append(owned, session)
 		}
-		if session.DurableOffset != expectedOffset {
-			if session.DurableOffset == 0 {
-				return nil
+	}
+	return owned, nil
+}
+
+func (f *recoveryFixture) newUpload(
+	t *testing.T,
+	name, relativePath string,
+	generation int64,
+	content []byte,
+	expectedSize, durableOffset int64,
+	createFile bool,
+	ttl time.Duration,
+) ingestion.UploadSession {
+	t.Helper()
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+	hash := sha256.Sum256(content)
+	created, err := f.db.Repositories().UploadSessions.InitUpload(
+		ctx,
+		ingestion.InitUploadRequest{
+			AgentID:               f.agentID,
+			SourceID:              f.sourceID,
+			RelativePath:          relativePath,
+			ObservationGeneration: generation,
+			ExpectedSize:          expectedSize,
+			ExpectedSHA256:        hash[:],
+		},
+		now,
+		ttl,
+	)
+	if err != nil {
+		t.Fatalf("initialize recovery upload %q: %v", name, err)
+	}
+	if created.Disposition != ingestion.InitUploadNewSession || created.Session == nil {
+		t.Fatalf("initialize recovery upload %q returned %+v, want a new session", name, created)
+	}
+
+	if durableOffset > 0 {
+		if err := f.db.Repositories().UploadSessions.AdvanceOffset(
+			ctx,
+			ingestion.AdvanceUploadOffsetParams{
+				AgentID:        f.agentID,
+				SessionID:      created.Session.ID,
+				ExpectedOffset: 0,
+				NewOffset:      durableOffset,
+			},
+			now,
+		); err != nil {
+			t.Fatalf("set durable offset for %q: %v", name, err)
+		}
+	}
+
+	if createFile {
+		file, err := f.staging.FS.Create(created.Session.ID)
+		if err != nil {
+			t.Fatalf("create staging file for %q: %v", name, err)
+		}
+		if len(content) > 0 {
+			written, writeErr := file.WriteAt(content, 0)
+			if writeErr != nil {
+				_ = file.Close()
+				t.Fatalf("write staging file for %q: %v", name, writeErr)
 			}
-			return ingestion.ErrUploadOffsetConflict
+			if written != len(content) {
+				_ = file.Close()
+				t.Fatalf("write staging file for %q: wrote %d bytes, want %d", name, written, len(content))
+			}
 		}
-
-		session.DurableOffset = 0
-		r.resets = append(r.resets, sessionID)
-		return nil
+		if err := file.Sync(); err != nil {
+			_ = file.Close()
+			t.Fatalf("sync staging file for %q: %v", name, err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatalf("close staging file for %q: %v", name, err)
+		}
 	}
 
-	return ingestion.ErrUploadSessionNotFound
+	session, err := f.db.Repositories().UploadSessions.GetForUpload(ctx, ingestion.GetUploadSessionParams{
+		AgentID:   f.agentID,
+		SessionID: created.Session.ID,
+	})
+	if err != nil {
+		t.Fatalf("load recovery upload %q: %v", name, err)
+	}
+	return session
 }
 
-func newRecoverySession(
-	id string,
-	state ingestion.UploadState,
-	offset int64,
-	expectedSize int64,
-) ingestion.RecoverableUpload {
-	return ingestion.RecoverableUpload{
-		ID:            id,
-		AgentID:       "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-		State:         state,
-		DurableOffset: offset,
-		ExpectedSize:  expectedSize,
-		ExpiresAt:     time.Now().Add(time.Hour),
-		StagingKey:    "staging/" + id,
+func (f *recoveryFixture) markStaged(t *testing.T, session ingestion.UploadSession) {
+	t.Helper()
+	if err := f.db.Repositories().UploadSessions.MarkStaged(
+		context.Background(),
+		ingestion.MarkUploadStagedParams{
+			AgentID:        session.AgentID,
+			SessionID:      session.ID,
+			ExpectedSHA256: session.ExpectedSHA256,
+		},
+		time.Now().UTC(),
+	); err != nil {
+		t.Fatalf("mark session %s staged: %v", session.ID, err)
 	}
+}
+
+func (f *recoveryFixture) markRejected(t *testing.T, session ingestion.UploadSession) {
+	t.Helper()
+	if err := f.db.Repositories().UploadSessions.MarkRejected(
+		context.Background(),
+		ingestion.MarkUploadStagedParams{
+			AgentID:        session.AgentID,
+			SessionID:      session.ID,
+			ExpectedSHA256: session.ExpectedSHA256,
+		},
+		time.Now().UTC(),
+	); err != nil {
+		t.Fatalf("mark session %s rejected: %v", session.ID, err)
+	}
+}
+
+func (f *recoveryFixture) markCommitted(t *testing.T, session ingestion.UploadSession) {
+	t.Helper()
+
+	f.markStaged(t, session)
+	objectKey, err := s3.ObjectKey(session.ExpectedSHA256)
+	if err != nil {
+		t.Fatalf("build object key for session %s: %v", session.ID, err)
+	}
+	if err := f.db.Repositories().Versions.Commit(
+		context.Background(),
+		ingestion.CommitVersionParams{
+			SessionID:             session.ID,
+			AgentID:               session.AgentID,
+			SourceID:              session.SourceID,
+			RelativePath:          session.RelativePath,
+			ObservationGeneration: session.ObservationGeneration,
+			SizeBytes:             session.ExpectedSize,
+			ContentSHA256:         session.ExpectedSHA256,
+			ObjectKey:             objectKey,
+			SourceMtimeNS:         session.SourceMTimeNs,
+			SourceCtimeNS:         session.SourceCTimeNs,
+			Now:                   time.Now().UTC(),
+		},
+	); err != nil {
+		t.Fatalf("commit session %s: %v", session.ID, err)
+	}
+}
+
+func (f *recoveryFixture) upload(t *testing.T, id string) ingestion.UploadSession {
+	t.Helper()
+	session, err := f.db.Repositories().UploadSessions.GetForUpload(
+		context.Background(),
+		ingestion.GetUploadSessionParams{AgentID: f.agentID, SessionID: id},
+	)
+	if err != nil {
+		t.Fatalf("get upload session %s: %v", id, err)
+	}
+	return session
 }
 
 func TestUploadRecovery_MissingFileWithZeroOffset(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(
-				recoverySessionA,
-				ingestion.UploadStateUploading,
-				0,
-				100,
-			),
-		},
-	}
+	fixture := newRecoveryFixture(t)
+	session := fixture.newUpload(t, "missing-zero", "recovery/missing-zero", 1, nil, 100, 0, false, time.Hour)
 
-	result, err := NewUploadRecovery(repo, storage).Recover(context.Background())
+	result, err := fixture.service.Recover(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if result.ResetOffsets != 0 {
-		t.Fatalf("expected no reset, got %d", result.ResetOffsets)
+	if result.ResetOffsets != 0 || fixture.resetCalls != 0 {
+		t.Fatalf("reset offsets=%d reset calls=%d, want 0", result.ResetOffsets, fixture.resetCalls)
 	}
-	if len(repo.resets) != 0 {
-		t.Fatalf("unexpected resets: %v", repo.resets)
+	if got := fixture.upload(t, session.ID).DurableOffset; got != 0 {
+		t.Fatalf("durable offset = %d, want 0", got)
 	}
 }
 
 func TestUploadRecovery_MissingFileWithNonZeroOffset(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(
-				recoverySessionA,
-				ingestion.UploadStateUploading,
-				64,
-				100,
-			),
-		},
-	}
+	fixture := newRecoveryFixture(t)
+	session := fixture.newUpload(t, "missing-offset", "recovery/missing-offset", 1, nil, 100, 64, false, time.Hour)
 
-	result, err := NewUploadRecovery(repo, storage).Recover(context.Background())
+	result, err := fixture.service.Recover(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if result.ResetOffsets != 1 {
-		t.Fatalf("expected one reset, got %d", result.ResetOffsets)
+	if result.ResetOffsets != 1 || fixture.resetCalls != 1 {
+		t.Fatalf("reset offsets=%d reset calls=%d, want 1", result.ResetOffsets, fixture.resetCalls)
 	}
-	if len(repo.resets) != 1 || repo.resets[0] != recoverySessionA {
-		t.Fatalf("unexpected reset calls: %v", repo.resets)
+	if got := fixture.upload(t, session.ID).DurableOffset; got != 0 {
+		t.Fatalf("durable offset = %d, want 0", got)
+	}
+
+	second, err := fixture.service.Recover(context.Background())
+	if err != nil {
+		t.Fatalf("second recovery: %v", err)
+	}
+	if second.ResetOffsets != 0 || fixture.resetCalls != 1 {
+		t.Fatalf("second recovery resets=%d total reset calls=%d, want 0 and 1", second.ResetOffsets, fixture.resetCalls)
 	}
 }
 
 func TestUploadRecovery_FileMatchesDurableOffset(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.files[recoverySessionA] = &recoveryTestFile{
-		data: []byte("12345678"),
-	}
+	fixture := newRecoveryFixture(t)
+	content := []byte("12345678")
+	session := fixture.newUpload(t, "matching", "recovery/matching", 1, content, 100, 8, true, time.Hour)
 
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(
-				recoverySessionA,
-				ingestion.UploadStateUploading,
-				8,
-				100,
-			),
-		},
-	}
-
-	result, err := NewUploadRecovery(repo, storage).Recover(context.Background())
+	result, err := fixture.service.Recover(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if result.RecoveredSessions != 0 {
-		t.Fatalf("expected no recovery changes, got %d", result.RecoveredSessions)
+	if result.RecoveredSessions != 0 || fixture.resetCalls != 0 {
+		t.Fatalf("recovered=%d resets=%d, want no recovery changes", result.RecoveredSessions, fixture.resetCalls)
 	}
-	if len(repo.resets) != 0 {
-		t.Fatalf("unexpected resets: %v", repo.resets)
+	if got := fixture.staging.ReadRawFile(t, session.ID); string(got) != string(content) {
+		t.Fatalf("staging content = %q, want %q", got, content)
 	}
 }
 
 func TestUploadRecovery_TruncatesUncommittedTail(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	file := &recoveryTestFile{
-		data: []byte("committed-tail"),
-	}
-	storage.files[recoverySessionA] = file
+	fixture := newRecoveryFixture(t)
+	session := fixture.newUpload(t, "tail", "recovery/tail", 1, []byte("committed-tail"), 100, 9, true, time.Hour)
 
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(
-				recoverySessionA,
-				ingestion.UploadStateUploading,
-				9,
-				100,
-			),
-		},
-	}
-
-	result, err := NewUploadRecovery(repo, storage).Recover(context.Background())
+	result, err := fixture.service.Recover(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if string(file.data) != "committed" {
-		t.Fatalf("expected committed prefix, got %q", file.data)
+	if got := string(fixture.staging.ReadRawFile(t, session.ID)); got != "committed" {
+		t.Fatalf("staging content = %q, want %q", got, "committed")
 	}
-	if result.TruncatedFiles != 1 {
-		t.Fatalf("expected one truncated file, got %d", result.TruncatedFiles)
+	if result.TruncatedFiles != 1 || result.ResetOffsets != 0 {
+		t.Fatalf("truncated=%d reset=%d, want 1 truncation and no reset", result.TruncatedFiles, result.ResetOffsets)
 	}
-	if len(repo.resets) != 0 {
-		t.Fatalf("truncating an uncommitted tail must not reset the DB offset")
+	if got := fixture.upload(t, session.ID).DurableOffset; got != 9 {
+		t.Fatalf("durable offset = %d, want 9", got)
 	}
 }
 
 func TestUploadRecovery_ShortFileClearsAndResetsOffset(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	file := &recoveryTestFile{
-		data: []byte("short"),
-	}
-	storage.files[recoverySessionA] = file
+	fixture := newRecoveryFixture(t)
+	session := fixture.newUpload(t, "short", "recovery/short", 1, []byte("short"), 100, 8, true, time.Hour)
 
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(
-				recoverySessionA,
-				ingestion.UploadStateUploading,
-				8,
-				100,
-			),
-		},
-	}
-
-	result, err := NewUploadRecovery(repo, storage).Recover(context.Background())
+	result, err := fixture.service.Recover(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if len(file.data) != 0 {
-		t.Fatalf("expected file to be cleared, got %q", file.data)
+	if got := fixture.staging.ReadRawFile(t, session.ID); len(got) != 0 {
+		t.Fatalf("staging file was not cleared: %q", got)
 	}
-	if result.ResetOffsets != 1 {
-		t.Fatalf("expected one offset reset, got %d", result.ResetOffsets)
+	if result.ResetOffsets != 1 || fixture.upload(t, session.ID).DurableOffset != 0 {
+		t.Fatalf("reset offsets=%d durable=%d, want 1 and 0", result.ResetOffsets, fixture.upload(t, session.ID).DurableOffset)
 	}
 }
 
@@ -405,280 +336,381 @@ func TestUploadRecovery_RejectsInvalidOffsets(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			storage := newRecoveryTestStorage()
-			repo := &recoveryTestRepo{
-				sessions: []ingestion.RecoverableUpload{
-					newRecoverySession(
-						recoverySessionA,
-						ingestion.UploadStateUploading,
-						tt.offset,
-						tt.size,
-					),
-				},
+			fixture := newRecoveryFixture(t)
+			fixture.newUpload(t, "invalid", "recovery/invalid", 1, nil, 100, 0, false, time.Hour)
+			fixture.decorated.UploadSessions.ListActiveUploadForRecoveryFn = func(ctx context.Context) ([]ingestion.RecoverableUpload, error) {
+				sessions, err := fixture.listActiveUploads(ctx)
+				if err != nil {
+					return nil, err
+				}
+				sessions[0].DurableOffset = tt.offset
+				sessions[0].ExpectedSize = tt.size
+				return sessions, nil
 			}
 
-			_, err := NewUploadRecovery(repo, storage).Recover(context.Background())
+			_, err := fixture.service.Recover(context.Background())
 			if err == nil {
 				t.Fatal("expected recovery error")
 			}
-			if len(repo.resets) != 0 {
-				t.Fatalf("invalid offsets must not trigger reset: %v", repo.resets)
+			if fixture.resetCalls != 0 {
+				t.Fatalf("invalid offsets triggered %d reset calls", fixture.resetCalls)
 			}
 		})
 	}
 }
 
 func TestUploadRecovery_RejectsDuplicateSessionIDs(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 0, 10),
-			newRecoverySession(recoverySessionA, ingestion.UploadStateStaged, 0, 10),
-		},
+	fixture := newRecoveryFixture(t)
+	fixture.newUpload(t, "duplicate", "recovery/duplicate", 1, nil, 10, 0, false, time.Hour)
+	fixture.decorated.UploadSessions.ListActiveUploadForRecoveryFn = func(ctx context.Context) ([]ingestion.RecoverableUpload, error) {
+		sessions, err := fixture.listActiveUploads(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return append(sessions, sessions[0]), nil
 	}
 
-	_, err := NewUploadRecovery(repo, storage).Recover(context.Background())
-	if err == nil {
+	if _, err := fixture.service.Recover(context.Background()); err == nil {
 		t.Fatal("expected duplicate session ID error")
 	}
 }
 
 func TestUploadRecovery_RemovesOrphanFiles(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.files[recoverySessionA] = &recoveryTestFile{data: []byte("known")}
-	storage.files[recoverySessionB] = &recoveryTestFile{data: []byte("orphan")}
-
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 5, 10),
-		},
-	}
-
-	result, err := NewUploadRecovery(repo, storage).Recover(context.Background())
+	fixture := newRecoveryFixture(t)
+	known := fixture.newUpload(t, "known", "recovery/known", 1, []byte("known"), 10, 5, true, time.Hour)
+	orphanID := uuid.NewString()
+	orphan, err := fixture.staging.FS.Create(orphanID)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if result.RemovedOrphans != 1 {
-		t.Fatalf("expected one orphan removal, got %d", result.RemovedOrphans)
+	if _, err := orphan.WriteAt([]byte("orphan"), 0); err != nil {
+		_ = orphan.Close()
+		t.Fatal(err)
 	}
-	if _, exists := storage.files[recoverySessionB]; exists {
-		t.Fatal("orphan file still exists")
+	if err := orphan.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := fixture.service.Recover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RemovedOrphans != 1 {
+		t.Fatalf("removed orphans = %d, want 1", result.RemovedOrphans)
+	}
+	if _, err := fixture.staging.FS.Open(orphanID); !errors.Is(err, staging.ErrStagingFileMissing) {
+		t.Fatalf("orphan file still exists (open error: %v)", err)
+	}
+	if _, err := fixture.staging.FS.Open(known.ID); err != nil {
+		t.Fatalf("known staging file was removed: %v", err)
 	}
 }
 
 func TestUploadRecovery_DoesNotRemoveFilesForStagedOrTerminalSessions(t *testing.T) {
-	states := []ingestion.UploadState{
-		ingestion.UploadStateStaged,
-		ingestion.UploadStateCommitted,
-		ingestion.UploadStateExpired,
-		ingestion.UploadStateSuperseded,
-		ingestion.UploadStateRejected,
+	fixture := newRecoveryFixture(t)
+
+	staged := fixture.newUpload(t, "staged", "recovery/staged", 1, []byte("staged"), 6, 6, true, time.Hour)
+	fixture.markStaged(t, staged)
+
+	committed := fixture.newUpload(t, "committed", "recovery/committed", 1, []byte("committed"), 9, 9, true, time.Hour)
+	fixture.markCommitted(t, committed)
+
+	expired := fixture.newUpload(t, "expired", "recovery/expired", 1, []byte("expired"), 7, 0, true, time.Nanosecond)
+	expireAt := expired.ExpiresAt.Add(time.Nanosecond)
+	if _, err := fixture.db.Repositories().UploadSessions.ExpireUploads(context.Background(), expireAt, 10); err != nil {
+		t.Fatalf("expire upload: %v", err)
 	}
 
-	storage := newRecoveryTestStorage()
-	sessions := make([]ingestion.RecoverableUpload, 0, len(states))
+	superseded := fixture.newUpload(t, "superseded", "recovery/superseded", 1, []byte("old"), 3, 0, true, time.Hour)
+	uploading := fixture.newUpload(t, "replacement", "recovery/superseded", 2, []byte("new generation"), 14, 0, true, time.Hour)
 
-	ids := []string{
-		recoverySessionA,
-		recoverySessionB,
-		recoverySessionC,
-		"44444444-4444-4444-8444-444444444444",
-		"55555555-5555-4555-8555-555555555555",
-	}
+	rejected := fixture.newUpload(t, "rejected", "recovery/rejected", 1, []byte("rejected"), 8, 8, true, time.Hour)
+	fixture.markRejected(t, rejected)
 
-	for i, state := range states {
-		id := ids[i]
-		sessions = append(sessions, newRecoverySession(id, state, 0, 10))
-		storage.files[id] = &recoveryTestFile{data: []byte("retain")}
-	}
-
-	repo := &recoveryTestRepo{sessions: sessions}
-
-	result, err := NewUploadRecovery(repo, storage).Recover(context.Background())
+	result, err := fixture.service.Recover(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if result.RemovedOrphans != 4 {
+		t.Fatalf("removed orphans = %d, want 4", result.RemovedOrphans)
+	}
+	if fixture.resetCalls != 0 || result.ResetOffsets != 0 {
+		t.Fatalf("terminal sessions caused resets=%d calls=%d, want 0", result.ResetOffsets, fixture.resetCalls)
+	}
 
-	if result.RemovedOrphans != 0 {
-		t.Fatalf("expected no removals, got %d", result.RemovedOrphans)
+	entries, err := fixture.staging.FS.List()
+	if err != nil {
+		t.Fatalf("list retained staging files: %v", err)
 	}
-	if len(storage.files) != len(states) {
-		t.Fatalf("expected %d retained files, got %d", len(states), len(storage.files))
+	if len(entries) != 2 {
+		t.Fatalf("retained files = %d, want 2", len(entries))
 	}
-	if len(result.StagedSessions) != 1 {
-		t.Fatalf("expected one staged session, got %d", len(result.StagedSessions))
+	for _, session := range []ingestion.UploadSession{staged, uploading} {
+		if _, err := fixture.staging.FS.Open(session.ID); err != nil {
+			t.Errorf("staging file for %s was removed: %v", session.ID, err)
+		}
+	}
+	if got := fixture.upload(t, superseded.ID).State; got != ingestion.UploadStateSuperseded {
+		t.Fatalf("superseded upload state = %s", got)
+	}
+	if got := fixture.upload(t, expired.ID).State; got != ingestion.UploadStateExpired {
+		t.Fatalf("expired upload state = %s", got)
+	}
+}
+
+func TestUploadRecovery_StagedSessionWithMissingFileIsNotReset(t *testing.T) {
+	fixture := newRecoveryFixture(t)
+	session := fixture.newUpload(t, "staged-missing", "recovery/staged-missing", 1, []byte("staged"), 6, 6, true, time.Hour)
+	fixture.markStaged(t, session)
+	if err := fixture.staging.FS.Remove(session.ID); err != nil {
+		t.Fatalf("remove staged file: %v", err)
+	}
+
+	result, err := fixture.service.Recover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.StagedSessions) != 1 || result.StagedSessions[0].ID != session.ID {
+		t.Fatalf("staged sessions=%v, want session %s", result.StagedSessions, session.ID)
+	}
+	if fixture.resetCalls != 0 || result.ResetOffsets != 0 {
+		t.Fatalf("reset calls=%d result resets=%d, want 0", fixture.resetCalls, result.ResetOffsets)
+	}
+	if got := fixture.upload(t, session.ID).State; got != ingestion.UploadStateStaged {
+		t.Fatalf("state=%s, want STAGED", got)
+	}
+}
+
+func TestUploadRecovery_ReportsMalformedStagingEntry(t *testing.T) {
+	fixture := newRecoveryFixture(t)
+	fixture.staging.WriteRawFile(t, "not-a-session-id", []byte("invalid"))
+
+	_, err := fixture.service.Recover(context.Background())
+	if !errors.Is(err, staging.ErrInvalidSessionID) {
+		t.Fatalf("error=%v, want ErrInvalidSessionID", err)
+	}
+}
+
+func TestUploadRecovery_RejectsNonRegularStagingEntries(t *testing.T) {
+	tests := []struct {
+		name  string
+		build func(*testing.T, *testutil.Staging, string)
+	}{
+		{
+			name: "directory",
+			build: func(t *testing.T, fixture *testutil.Staging, id string) {
+				t.Helper()
+				if err := os.Mkdir(fixture.RawPath(id), 0700); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "symlink",
+			build: func(t *testing.T, fixture *testutil.Staging, id string) {
+				t.Helper()
+				if err := os.Symlink("missing-target", fixture.RawPath(id)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newRecoveryFixture(t)
+			tt.build(t, fixture.staging, uuid.NewString())
+
+			_, err := fixture.service.Recover(context.Background())
+			if !errors.Is(err, staging.ErrNotRegularFile) {
+				t.Fatalf("error=%v, want ErrNotRegularFile", err)
+			}
+		})
 	}
 }
 
 func TestUploadRecovery_DatabaseListFailureDoesNotTouchStaging(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.files[recoverySessionA] = &recoveryTestFile{data: []byte("keep")}
-
-	repo := &recoveryTestRepo{
-		listErr: errors.New("database unavailable"),
+	fixture := newRecoveryFixture(t)
+	session := fixture.newUpload(t, "db-failure", "recovery/db-failure", 1, []byte("keep"), 4, 0, true, time.Hour)
+	fixture.decorated.UploadSessions.ListActiveUploadForRecoveryFn = func(context.Context) ([]ingestion.RecoverableUpload, error) {
+		return nil, errors.New("database unavailable")
+	}
+	listCalls := 0
+	fixture.storage.ListFn = func() ([]staging.Entry, error) {
+		listCalls++
+		return fixture.staging.FS.List()
 	}
 
-	_, err := NewUploadRecovery(repo, storage).Recover(context.Background())
-	if err == nil {
-		t.Fatal("expected error")
+	if _, err := fixture.service.Recover(context.Background()); err == nil {
+		t.Fatal("expected database list error")
 	}
-
-	if _, exists := storage.files[recoverySessionA]; !exists {
-		t.Fatal("staging file was removed despite database list failure")
+	if listCalls != 0 {
+		t.Fatalf("staging list calls = %d, want 0", listCalls)
+	}
+	if _, err := fixture.staging.FS.Open(session.ID); err != nil {
+		t.Fatalf("staging file was touched after database failure: %v", err)
 	}
 }
 
 func TestUploadRecovery_StagingListFailure(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.listErr = errors.New("filesystem unavailable")
+	fixture := newRecoveryFixture(t)
+	fixture.storage.ListFn = func() ([]staging.Entry, error) {
+		return nil, errors.New("filesystem unavailable")
+	}
 
-	repo := &recoveryTestRepo{}
-
-	_, err := NewUploadRecovery(repo, storage).Recover(context.Background())
-	if err == nil {
-		t.Fatal("expected error")
+	if _, err := fixture.service.Recover(context.Background()); err == nil {
+		t.Fatal("expected staging list error")
 	}
 }
 
 func TestUploadRecovery_TruncateFailureDoesNotResetOffset(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.files[recoverySessionA] = &recoveryTestFile{
-		data:        []byte("short"),
-		truncateErr: errors.New("disk error"),
+	fixture := newRecoveryFixture(t)
+	session := fixture.newUpload(t, "truncate-failure", "recovery/truncate-failure", 1, []byte("short"), 100, 8, true, time.Hour)
+	wantErr := errors.New("disk error")
+	fixture.storage.OpenFn = func(id string) (staging.File, error) {
+		file, err := fixture.staging.FS.Open(id)
+		if err != nil {
+			return nil, err
+		}
+		return &testutil.StagingFileDecorator{
+			File: file,
+			TruncateFn: func(int64) error {
+				return wantErr
+			},
+		}, nil
 	}
 
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 8, 100),
-		},
+	if _, err := fixture.service.Recover(context.Background()); !errors.Is(err, wantErr) {
+		t.Fatalf("error = %v, want truncate failure", err)
 	}
-
-	_, err := NewUploadRecovery(repo, storage).Recover(context.Background())
-	if err == nil {
-		t.Fatal("expected truncate error")
-	}
-	if len(repo.resets) != 0 {
-		t.Fatal("database offset was reset after truncate failure")
+	if fixture.resetCalls != 0 || fixture.upload(t, session.ID).DurableOffset != 8 {
+		t.Fatal("database offset changed after truncate failure")
 	}
 }
 
 func TestUploadRecovery_SyncFailureDoesNotResetOffset(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.files[recoverySessionA] = &recoveryTestFile{
-		data:    []byte("short"),
-		syncErr: errors.New("disk sync failure"),
+	fixture := newRecoveryFixture(t)
+	session := fixture.newUpload(t, "sync-failure", "recovery/sync-failure", 1, []byte("short"), 100, 8, true, time.Hour)
+	wantErr := errors.New("disk sync failure")
+	fixture.storage.OpenFn = func(id string) (staging.File, error) {
+		file, err := fixture.staging.FS.Open(id)
+		if err != nil {
+			return nil, err
+		}
+		return &testutil.StagingFileDecorator{
+			File: file,
+			SyncFn: func() error {
+				return wantErr
+			},
+		}, nil
 	}
 
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 8, 100),
-		},
+	if _, err := fixture.service.Recover(context.Background()); !errors.Is(err, wantErr) {
+		t.Fatalf("error = %v, want sync failure", err)
 	}
-
-	_, err := NewUploadRecovery(repo, storage).Recover(context.Background())
-	if err == nil {
-		t.Fatal("expected sync error")
-	}
-	if len(repo.resets) != 0 {
-		t.Fatal("database offset was reset after sync failure")
+	if fixture.resetCalls != 0 || fixture.upload(t, session.ID).DurableOffset != 8 {
+		t.Fatal("database offset changed after sync failure")
 	}
 }
 
 func TestUploadRecovery_DatabaseResetFailure(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.files[recoverySessionA] = &recoveryTestFile{
-		data: []byte("short"),
+	fixture := newRecoveryFixture(t)
+	session := fixture.newUpload(t, "reset-failure", "recovery/reset-failure", 1, []byte("short"), 100, 8, true, time.Hour)
+	fixture.resetErr = errors.New("database unavailable")
+
+	if _, err := fixture.service.Recover(context.Background()); !errors.Is(err, fixture.resetErr) {
+		t.Fatalf("error = %v, want database reset error", err)
+	}
+	if got := fixture.upload(t, session.ID).DurableOffset; got != 8 {
+		t.Fatalf("durable offset = %d, want 8", got)
 	}
 
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 8, 100),
-		},
-		resetErr: errors.New("database unavailable"),
+	fixture.resetErr = nil
+	result, err := fixture.service.Recover(context.Background())
+	if err != nil {
+		t.Fatalf("retry recovery after reset failure: %v", err)
 	}
-
-	_, err := NewUploadRecovery(repo, storage).Recover(context.Background())
-	if err == nil {
-		t.Fatal("expected database reset error")
+	if result.ResetOffsets != 1 || fixture.upload(t, session.ID).DurableOffset != 0 {
+		t.Fatalf("retry result resets=%d durable=%d, want 1 and 0", result.ResetOffsets, fixture.upload(t, session.ID).DurableOffset)
 	}
 }
 
 func TestUploadRecovery_CalculatesActualStagingBytes(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.files[recoverySessionA] = &recoveryTestFile{data: []byte("12345")}
-	storage.files[recoverySessionB] = &recoveryTestFile{data: []byte("123")}
+	fixture := newRecoveryFixture(t)
+	uploading := fixture.newUpload(t, "five-bytes", "recovery/five-bytes", 1, []byte("12345"), 10, 5, true, time.Hour)
+	staged := fixture.newUpload(t, "three-bytes", "recovery/three-bytes", 1, []byte("123"), 3, 3, true, time.Hour)
+	fixture.markStaged(t, staged)
 
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 5, 10),
-			newRecoverySession(recoverySessionB, ingestion.UploadStateStaged, 3, 10),
-		},
-	}
-
-	result, err := NewUploadRecovery(repo, storage).Recover(context.Background())
+	result, err := fixture.service.Recover(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	if result.TotalStagingBytes != 8 {
-		t.Fatalf("expected 8 staging bytes, got %d", result.TotalStagingBytes)
+		t.Fatalf("total staging bytes = %d, want 8", result.TotalStagingBytes)
+	}
+	if got := fixture.upload(t, uploading.ID).DurableOffset; got != 5 {
+		t.Fatalf("uploading durable offset = %d, want 5", got)
 	}
 }
 
 func TestUploadRecovery_CanceledContext(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	repo := &recoveryTestRepo{}
-
+	fixture := newRecoveryFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := NewUploadRecovery(repo, storage).Recover(ctx)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected context.Canceled, got %v", err)
+	if _, err := fixture.service.Recover(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
 	}
 }
 
 func TestUploadRecovery_OrphanRemovalFailure(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.files[recoverySessionB] = &recoveryTestFile{data: []byte("orphan")}
-	storage.removeErr = errors.New("permission denied")
+	fixture := newRecoveryFixture(t)
+	orphanID := uuid.NewString()
+	file, err := fixture.staging.FS.Create(orphanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wantErr := errors.New("permission denied")
+	fixture.storage.RemoveFn = func(string) error {
+		return wantErr
+	}
 
-	repo := &recoveryTestRepo{}
-
-	_, err := NewUploadRecovery(repo, storage).Recover(context.Background())
-	if err == nil {
-		t.Fatal("expected orphan removal error")
+	if _, err := fixture.service.Recover(context.Background()); !errors.Is(err, wantErr) {
+		t.Fatalf("error = %v, want orphan removal error", err)
 	}
 }
 
 func TestUploadRecovery_TotalSizeFailure(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.totalErr = errors.New("stat failure")
+	fixture := newRecoveryFixture(t)
+	fixture.storage.TotalSizeFn = func() (int64, error) {
+		return 0, errors.New("stat failure")
+	}
 
-	repo := &recoveryTestRepo{}
-
-	_, err := NewUploadRecovery(repo, storage).Recover(context.Background())
-	if err == nil {
+	if _, err := fixture.service.Recover(context.Background()); err == nil {
 		t.Fatal("expected total size error")
 	}
 }
 
 func TestUploadRecovery_StagingStatFailure(t *testing.T) {
-	storage := newRecoveryTestStorage()
-	storage.files[recoverySessionA] = &recoveryTestFile{
-		data:    []byte("123"),
-		statErr: errors.New("stat failure"),
+	fixture := newRecoveryFixture(t)
+	fixture.newUpload(t, "stat-failure", "recovery/stat-failure", 1, []byte("123"), 10, 3, true, time.Hour)
+	wantErr := errors.New("stat failure")
+	fixture.storage.OpenFn = func(id string) (staging.File, error) {
+		file, err := fixture.staging.FS.Open(id)
+		if err != nil {
+			return nil, err
+		}
+		return &testutil.StagingFileDecorator{
+			File: file,
+			StatFn: func() (os.FileInfo, error) {
+				return nil, wantErr
+			},
+		}, nil
 	}
 
-	repo := &recoveryTestRepo{
-		sessions: []ingestion.RecoverableUpload{
-			newRecoverySession(recoverySessionA, ingestion.UploadStateUploading, 3, 10),
-		},
-	}
-
-	_, err := NewUploadRecovery(repo, storage).Recover(context.Background())
-	if err == nil {
-		t.Fatal("expected stat error")
+	if _, err := fixture.service.Recover(context.Background()); !errors.Is(err, wantErr) {
+		t.Fatalf("error = %v, want stat error", err)
 	}
 }

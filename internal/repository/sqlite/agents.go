@@ -21,7 +21,7 @@ func NewAgentRepo(db *sql.DB) *AgentRepo {
 	return &AgentRepo{db: db}
 }
 
-func (r *AgentRepo) Create(ctx context.Context, params agentSvc.CreateAgentParams, credentialHash []byte) error {
+func (r *AgentRepo) Create(ctx context.Context, params agentSvc.CreateAgentParams, credentialHash []byte) (agentSvc.Agent, error) {
 	now := formatTime(time.Now())
 
 	if r.writeMu != nil {
@@ -29,12 +29,17 @@ func (r *AgentRepo) Create(ctx context.Context, params agentSvc.CreateAgentParam
 		defer r.writeMu.Unlock()
 	}
 
-	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO agents (
-			id, name, credential_hash, credential_expires_at, created_at, updated_at
-		)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`,
+	created, err := r.get(
+		ctx,
+		`
+			INSERT INTO agents (
+				id, name, credential_hash, credential_expires_at, created_at, updated_at
+			)
+			VALUES (?, ?, ?, ?, ?, ?)
+			RETURNING
+				id, name, credential_hash, credential_expires_at, status,
+				config_revision, last_seen_at, created_at, updated_at
+		`,
 		params.ID,
 		params.Name,
 		credentialHash,
@@ -43,10 +48,10 @@ func (r *AgentRepo) Create(ctx context.Context, params agentSvc.CreateAgentParam
 		now,
 	)
 	if err != nil {
-		return fmt.Errorf("create agent: %w", err)
+		return agentSvc.Agent{}, fmt.Errorf("create agent: %w", err)
 	}
 
-	return nil
+	return created, nil
 }
 
 func (r *AgentRepo) GetByID(ctx context.Context, id string) (agentSvc.Agent, error) {

@@ -295,6 +295,18 @@ func TestAuthenticationUnary(t *testing.T) {
 			wantRepoCalls: 0,
 		},
 		{
+			name:          "empty authorization credential",
+			authorization: []string{""},
+			wantCode:      codes.Unauthenticated,
+			wantRepoCalls: 0,
+		},
+		{
+			name:          "bearer scheme without credential",
+			authorization: []string{"Bearer"},
+			wantCode:      codes.Unauthenticated,
+			wantRepoCalls: 0,
+		},
+		{
 			name: "duplicate authorization headers",
 			authorization: []string{
 				"Bearer " + issued.Plaintext,

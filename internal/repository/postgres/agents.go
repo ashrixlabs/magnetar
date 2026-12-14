@@ -21,14 +21,17 @@ func NewAgentRepo(db *pgxpool.Pool) *AgentRepo {
 	return &AgentRepo{db: db}
 }
 
-func (r *AgentRepo) Create(ctx context.Context, params agentSvc.CreateAgentParams, credentialHash []byte) error {
+func (r *AgentRepo) Create(ctx context.Context, params agentSvc.CreateAgentParams, credentialHash []byte) (agentSvc.Agent, error) {
 	const query = `
 		INSERT INTO agents (
 			id, name, credential_hash, credential_expires_at
 		)
 		VALUES ($1, $2, $3, $4)
+		RETURNING
+			id, name, credential_hash, credential_expires_at, status,
+			config_revision, last_seen_at, created_at, updated_at
 	`
-	_, err := r.db.Exec(
+	created, err := r.get(
 		ctx,
 		query,
 		params.ID,
@@ -37,10 +40,10 @@ func (r *AgentRepo) Create(ctx context.Context, params agentSvc.CreateAgentParam
 		params.CredentialExpiresAt,
 	)
 	if err != nil {
-		return fmt.Errorf("create agent: %w", err)
+		return agentSvc.Agent{}, fmt.Errorf("create agent: %w", err)
 	}
 
-	return nil
+	return created, nil
 }
 
 func (r *AgentRepo) GetByID(ctx context.Context, id string) (agentSvc.Agent, error) {

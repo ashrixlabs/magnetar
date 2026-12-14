@@ -181,6 +181,15 @@ func (s *Service) checkDatabaseObject(
 		})
 	}
 
+	if _, err := s3.ParseObjectKey(object.ObjectKey); err != nil {
+		return s.report(ctx, result, Issue{
+			Kind:      IssueInvalidObjectKey,
+			ObjectKey: object.ObjectKey,
+			SHA256:    digestHex,
+			Detail:    fmt.Sprintf("invalid database object key: %v", err),
+		})
+	}
+
 	if object.ObjectKey != expectedKey {
 		if err := s.report(ctx, result, Issue{
 			Kind:      IssueObjectKeyMismatch,

@@ -8,153 +8,166 @@ import (
 
 	. "github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/validation"
-	"github.com/google/uuid"
+	"github.com/ashrixlabs/magnetar/internal/testutil"
 )
 
-var SHA256Size = validation.SHA256Size
-
-func validInitUploadRequest() InitUploadRequest {
+func validInitUploadRequest(agentID, sourceID string) InitUploadRequest {
 	return InitUploadRequest{
-		AgentID:               "agent-1",
-		SourceID:              "source-id",
+		AgentID:               agentID,
+		SourceID:              sourceID,
 		RelativePath:          "documents/report.pdf",
 		ObservationGeneration: 1,
 		ExpectedSize:          1024,
-		ExpectedSHA256:        make([]byte, SHA256Size),
+		ExpectedSHA256:        make([]byte, validation.SHA256Size),
 	}
 }
 
-type uploadRepoStub struct {
-	called bool
-	agent  string
-	req    InitUploadRequest
-	now    time.Time
-	ttl    time.Duration
-	result InitUploadResult
-	err    error
+type uploadStartFixture struct {
+	service   *UploadStartService
+	db        testutil.TestDB
+	decorated *testutil.DecoratedRepositories
+	request   InitUploadRequest
+	calls     int
+	lastReq   InitUploadRequest
+	lastNow   time.Time
+	lastTTL   time.Duration
 }
 
-// ListStaged implements [ingestion.UploadRepository].
-func (s *uploadRepoStub) ListStaged(ctx context.Context, limit int) ([]UploadSession, error) {
-	panic("unimplemented")
-}
+func newUploadStartFixture(t *testing.T, ttl time.Duration) *uploadStartFixture {
+	t.Helper()
 
-func (s *uploadRepoStub) InitUpload(
-	_ context.Context,
-	req InitUploadRequest,
-	now time.Time,
-	ttl time.Duration,
-) (InitUploadResult, error) {
-	s.called = true
-	s.agent = req.AgentID
-	s.req = req
-	s.now = now
-	s.ttl = ttl
-	return s.result, s.err
-}
+	db := testutil.NewTestDB(t)
+	createdAgent := db.SeedAgent(t, "upload-start-agent")
+	source := db.SeedSource(t, createdAgent.ID, 1<<30)
+	fixture := &uploadStartFixture{
+		db:        db,
+		decorated: db.Decorated(),
+		request:   validInitUploadRequest(createdAgent.ID, source.ID),
+	}
+	fixture.decorated.UploadSessions.InitUploadFn = func(
+		ctx context.Context,
+		req InitUploadRequest,
+		now time.Time,
+		sessionTTL time.Duration,
+	) (InitUploadResult, error) {
+		fixture.calls++
+		fixture.lastReq = req
+		fixture.lastNow = now
+		fixture.lastTTL = sessionTTL
+		return db.Repositories().UploadSessions.InitUpload(ctx, req, now, sessionTTL)
+	}
 
-func (s *uploadRepoStub) GetForUpload(ctx context.Context, params GetUploadSessionParams) (UploadSession, error) {
-	return UploadSession{}, nil
-}
-func (s *uploadRepoStub) AdvanceOffset(ctx context.Context, params AdvanceUploadOffsetParams, now time.Time) error {
-	return nil
-}
-func (s *uploadRepoStub) MarkStaged(ctx context.Context, params MarkUploadStagedParams, now time.Time) error {
-	return nil
-}
-func (s *uploadRepoStub) MarkRejected(ctx context.Context, params MarkUploadStagedParams, now time.Time) error {
-	return nil
+	service, err := NewUploadStartService(fixture.decorated.Repositories().UploadSessions, ttl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.service = service
+	return fixture
 }
 
 func TestUploadService_OpenOrResumeUpload(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	ttl := 30 * time.Minute
+	fixture := newUploadStartFixture(t, ttl)
+	fixture.service.now = func() time.Time { return now }
 
-	req := validInitUploadRequest()
-
-	expected := InitUploadResult{
-		Disposition: InitUploadNewSession,
-		Session: &UploadSession{
-			ID:        uuid.New().String(),
-			AgentID:   req.AgentID,
-			State:     UploadStateUploading,
-			ExpiresAt: now.Add(ttl),
-		},
-	}
-
-	repo := &uploadRepoStub{result: expected}
-	svc, err := NewUploadStartService(repo, ttl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc.now = func() time.Time { return now }
-
-	got, err := svc.OpenOrResumeUpload(context.Background(), req)
+	got, err := fixture.service.OpenOrResumeUpload(context.Background(), fixture.request)
 	if err != nil {
 		t.Fatalf("OpenOrResumeUpload() error = %v", err)
 	}
 
-	if !repo.called {
-		t.Fatal("repository was not called")
+	if fixture.calls != 1 {
+		t.Fatalf("repository calls = %d, want 1", fixture.calls)
 	}
-	if repo.agent != req.AgentID {
-		t.Fatalf("agent ID = %s, want %s", repo.agent, req.AgentID)
+	if fixture.lastReq.AgentID != fixture.request.AgentID || fixture.lastReq.SourceID != fixture.request.SourceID {
+		t.Fatalf("repository request = %+v, want agent/source %q/%q", fixture.lastReq, fixture.request.AgentID, fixture.request.SourceID)
 	}
-	if repo.now != now {
-		t.Fatalf("repository time = %v, want %v", repo.now, now)
+	if !fixture.lastNow.Equal(now) {
+		t.Fatalf("repository time = %v, want %v", fixture.lastNow, now)
 	}
-	if repo.ttl != ttl {
-		t.Fatalf("repository TTL = %v, want %v", repo.ttl, ttl)
+	if fixture.lastTTL != ttl {
+		t.Fatalf("repository TTL = %v, want %v", fixture.lastTTL, ttl)
 	}
-	if got.Disposition != expected.Disposition {
-		t.Fatalf("disposition = %v, want %v", got.Disposition, expected.Disposition)
+	if got.Disposition != InitUploadNewSession {
+		t.Fatalf("disposition = %v, want %v", got.Disposition, InitUploadNewSession)
+	}
+	if got.Session == nil {
+		t.Fatal("expected a created upload session")
+	}
+	if got.Session.AgentID != fixture.request.AgentID ||
+		got.Session.SourceID != fixture.request.SourceID ||
+		got.Session.RelativePath != fixture.request.RelativePath ||
+		got.Session.ObservationGeneration != fixture.request.ObservationGeneration ||
+		got.Session.ExpectedSize != fixture.request.ExpectedSize ||
+		got.Session.State != UploadStateUploading ||
+		!got.Session.ExpiresAt.Equal(now.Add(ttl)) {
+		t.Fatalf("created session does not match request and expiry: %+v", got.Session)
+	}
+
+	persisted, err := fixture.db.Repositories().UploadSessions.GetForUpload(context.Background(), GetUploadSessionParams{
+		AgentID:   fixture.request.AgentID,
+		SessionID: got.Session.ID,
+	})
+	if err != nil {
+		t.Fatalf("load persisted upload session: %v", err)
+	}
+	if persisted.ID != got.Session.ID ||
+		persisted.RelativePath != fixture.request.RelativePath ||
+		persisted.ObservationGeneration != fixture.request.ObservationGeneration ||
+		persisted.State != UploadStateUploading {
+		t.Fatalf("persisted session = %+v, want created upload session", persisted)
+	}
+}
+
+func TestUploadService_OpenOrResumeUploadTwiceWithSameReq(t *testing.T) {
+	fixture := newUploadStartFixture(t, time.Minute)
+	_, err := fixture.service.OpenOrResumeUpload(context.Background(), fixture.request)
+	resp1, err := fixture.service.OpenOrResumeUpload(context.Background(), fixture.request)
+
+	if err != nil {
+		t.Fatalf("open upload err: %v", err)
+	}
+
+	if resp1.Disposition != InitUploadResumedSession {
+		t.Fatalf("expected disposition: %v; but got %v", InitUploadResumedSession, resp1.Disposition)
+	}
+
+	if resp1.Session.DurableOffset != 0 {
+		t.Fatalf("expected durable offset to be 0; but got %v", resp1.Session.DurableOffset)
 	}
 }
 
 func TestUploadService_RejectsInvalidRequestBeforeRepository(t *testing.T) {
-	repo := &uploadRepoStub{}
-	svc, err := NewUploadStartService(repo, time.Minute)
-
-	req := validInitUploadRequest()
+	fixture := newUploadStartFixture(t, time.Minute)
+	req := fixture.request
 	req.ExpectedSize = -1
 
-	_, err = svc.OpenOrResumeUpload(context.Background(), req)
-
+	_, err := fixture.service.OpenOrResumeUpload(context.Background(), req)
 	if !errors.Is(err, ErrInvalidUploadRequest) {
 		t.Fatalf("expected ErrInvalidUploadRequest, got %v", err)
 	}
-	if repo.called {
+	if fixture.calls != 0 {
 		t.Fatal("repository must not be called for invalid input")
 	}
 }
 
 func TestUploadService_RejectsMissingAgent(t *testing.T) {
-	repo := &uploadRepoStub{}
-	svc, err := NewUploadStartService(repo, time.Minute)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	req := validInitUploadRequest()
+	fixture := newUploadStartFixture(t, time.Minute)
+	req := fixture.request
 	req.AgentID = ""
 
-	_, err = svc.OpenOrResumeUpload(
-		context.Background(),
-		req,
-	)
-
+	_, err := fixture.service.OpenOrResumeUpload(context.Background(), req)
 	if !errors.Is(err, ErrInvalidUploadRequest) {
 		t.Fatalf("expected ErrInvalidUploadRequest, got %v", err)
 	}
-	if repo.called {
+	if fixture.calls != 0 {
 		t.Fatal("repository must not be called without an authenticated agent")
 	}
 }
 
 func TestUploadService_RejectsInvalidSessionTTL(t *testing.T) {
-	repo := &uploadRepoStub{}
-	_, err := NewUploadStartService(repo, 0)
+	fixture := newUploadStartFixture(t, time.Minute)
+	_, err := NewUploadStartService(fixture.decorated.Repositories().UploadSessions, 0)
 
 	if err == nil {
 		t.Fatal("expected invalid TTL error")
@@ -162,26 +175,29 @@ func TestUploadService_RejectsInvalidSessionTTL(t *testing.T) {
 	if err.Error() != "upload session TTL must be positive" {
 		t.Fatalf("expected invalid TTL error, got %v", err)
 	}
-	if repo.called {
+	if fixture.calls != 0 {
 		t.Fatal("repository must not be called with invalid TTL")
 	}
 }
 
 func TestUploadService_PropagatesRepositoryError(t *testing.T) {
+	fixture := newUploadStartFixture(t, time.Minute)
 	repoErr := errors.New("database unavailable")
-	repo := &uploadRepoStub{err: repoErr}
-	svc, err := NewUploadStartService(repo, time.Minute)
-
-	if err != nil {
-		t.Fatal(err)
+	fixture.decorated.UploadSessions.InitUploadFn = func(
+		context.Context,
+		InitUploadRequest,
+		time.Time,
+		time.Duration,
+	) (InitUploadResult, error) {
+		fixture.calls++
+		return InitUploadResult{}, repoErr
 	}
 
-	_, err = svc.OpenOrResumeUpload(
-		context.Background(),
-		validInitUploadRequest(),
-	)
-
+	_, err := fixture.service.OpenOrResumeUpload(context.Background(), fixture.request)
 	if !errors.Is(err, repoErr) {
 		t.Fatalf("expected repository error %v, got %v", repoErr, err)
+	}
+	if fixture.calls != 1 {
+		t.Fatalf("repository calls = %d, want 1", fixture.calls)
 	}
 }

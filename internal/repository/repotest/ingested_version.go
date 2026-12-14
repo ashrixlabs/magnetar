@@ -74,7 +74,11 @@ func runIngestedVersionSuite(
 		h := sharedRepo(t)
 		data := newIngestedVersionTestData(t, h, ingestion.UploadStateStaged)
 
-		uploads, err := h.Repos.UploadSessions.ListStaged(context.Background(), time.Now(), 10)
+		uploads, err := h.Repos.UploadSessions.ListStaged(
+			context.Background(),
+			time.Now(),
+			int(^uint(0)>>1),
+		)
 		if err != nil {
 			t.Fatalf("ListStaged: %v", err)
 		}

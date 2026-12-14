@@ -39,7 +39,7 @@ func newUploadTestFixture(
 		t.Fatalf("generate agent verifier: %v", err)
 	}
 
-	err := repos.Agents.Create(ctx, agent.CreateAgentParams{
+	_, err := repos.Agents.Create(ctx, agent.CreateAgentParams{
 		ID:                  agentID,
 		Name:                "upload-integration-test",
 		CredentialExpiresAt: time.Now().Add(2 * time.Hour),
@@ -80,6 +80,7 @@ func createUploadTestSession(t *testing.T, repos *factory.Repositories, f *uploa
 	t.Helper()
 
 	now := time.Now().UTC()
+	content := "upload test content " + uuid.NewString()
 
 	result, err := repos.UploadSessions.InitUpload(
 		context.Background(),
@@ -87,7 +88,7 @@ func createUploadTestSession(t *testing.T, repos *factory.Repositories, f *uploa
 			f.agentID,
 			f.sourceID,
 			1,
-			"0123456789",
+			content,
 		),
 		now,
 		time.Hour,
@@ -251,9 +252,15 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 			mutate func(*ingestion.InitUploadRequest)
 		}{
 			{
-				name: "different content hash and size",
+				name: "different content hash",
 				mutate: func(req *ingestion.InitUploadRequest) {
 					*req = uploadTestRequest(f.agentID, f.sourceID, 1, "modified content")
+				},
+			},
+			{
+				name: "different size with same hash",
+				mutate: func(req *ingestion.InitUploadRequest) {
+					req.ExpectedSize++
 				},
 			},
 			{
@@ -490,23 +497,52 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 		if _, err := rand.Read(verifier[:]); err != nil {
 			t.Fatalf("generate verifier: %v", err)
 		}
-		err := h.Repos.Agents.Create(ctx, agent.CreateAgentParams{
-			ID:   uuid.NewString(),
+		otherAgentID := uuid.NewString()
+		_, err := h.Repos.Agents.Create(ctx, agent.CreateAgentParams{
+			ID:   otherAgentID,
 			Name: "different-agent",
 		}, verifier[:])
 		if err != nil {
 			t.Fatalf("create second agent: %v", err)
 		}
+		t.Cleanup(func() {
+			if err := h.DeleteUploadTestAgentData(context.Background(), otherAgentID); err != nil {
+				t.Errorf("delete foreign-source test data: %v", err)
+			}
+		})
+
+		foreignSourceID := uuid.NewString()
+		err = h.Repos.Sources.Create(ctx, agent.CreateSourceParams{
+			ID:              foreignSourceID,
+			AgentID:         otherAgentID,
+			Name:            "foreign-source",
+			RootPathLabel:   "/foreign",
+			ScanIntervalSec: 300,
+			MaxFileBytes:    1 << 30,
+		})
+		if err != nil {
+			t.Fatalf("create foreign source: %v", err)
+		}
 
 		_, err = h.Repos.UploadSessions.InitUpload(
 			ctx,
-			uploadTestRequest(uuid.NewString(), f.sourceID, 1, "content"),
+			uploadTestRequest(uuid.NewString(), f.sourceID, 1, "unknown agent"),
 			time.Now().UTC(),
 			30*time.Minute,
 		)
 
 		if !errors.Is(err, ingestion.ErrSourceNotFound) {
 			t.Fatalf("expected source not found, got %v", err)
+		}
+
+		_, err = h.Repos.UploadSessions.InitUpload(
+			ctx,
+			uploadTestRequest(f.agentID, foreignSourceID, 1, "foreign source"),
+			time.Now().UTC(),
+			30*time.Minute,
+		)
+		if !errors.Is(err, ingestion.ErrSourceNotFound) {
+			t.Fatalf("foreign source error=%v, want ErrSourceNotFound", err)
 		}
 	})
 
@@ -529,6 +565,124 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 
 		if !errors.Is(err, ingestion.ErrSourceFileTooLarge) {
 			t.Fatalf("expected file too large, got %v", err)
+		}
+	})
+
+	t.Run("UploadRepo_InitUpload_DeduplicatesCommittedContentAndCreatesVersion", func(t *testing.T) {
+		h := sharedRepo(t)
+		ctx := context.Background()
+		data := newIngestedVersionTestData(t, h, ingestion.UploadStateStaged)
+		if err := h.Repos.Versions.Commit(ctx, data.params); err != nil {
+			t.Fatalf("commit original content: %v", err)
+		}
+
+		exactRetry := ingestion.InitUploadRequest{
+			AgentID:               data.session.AgentID,
+			SourceID:              data.session.SourceID,
+			RelativePath:          data.session.RelativePath,
+			ObservationGeneration: data.session.ObservationGeneration,
+			ExpectedSize:          data.session.ExpectedSize,
+			ExpectedSHA256:        append([]byte(nil), data.session.ExpectedSHA256...),
+			SourceMtimeNS:         data.session.SourceMTimeNs,
+			SourceCtimeNS:         data.session.SourceCTimeNs,
+		}
+		retry, err := h.Repos.UploadSessions.InitUpload(ctx, exactRetry, time.Now().UTC(), time.Hour)
+		if err != nil {
+			t.Fatalf("retry committed observation: %v", err)
+		}
+		if retry.Disposition != ingestion.InitUploadAlreadyCommitted || retry.Session != nil || retry.VersionID == nil {
+			t.Fatalf("committed retry result=%+v, want existing version without a session", retry)
+		}
+		committed, err := h.Repos.Versions.GetLatest(ctx, exactRetry.SourceID, exactRetry.RelativePath)
+		if err != nil {
+			t.Fatalf("load committed version: %v", err)
+		}
+		if *retry.VersionID != committed.ID {
+			t.Fatalf("retry version=%s, want existing version %s", *retry.VersionID, committed.ID)
+		}
+
+		req := ingestion.InitUploadRequest{
+			AgentID:               data.session.AgentID,
+			SourceID:              data.session.SourceID,
+			RelativePath:          data.session.RelativePath,
+			ObservationGeneration: data.session.ObservationGeneration + 1,
+			ExpectedSize:          data.session.ExpectedSize,
+			ExpectedSHA256:        append([]byte(nil), data.session.ExpectedSHA256...),
+			SourceMtimeNS:         data.session.SourceMTimeNs + 1,
+			SourceCtimeNS:         data.session.SourceCTimeNs + 1,
+		}
+		result, err := h.Repos.UploadSessions.InitUpload(ctx, req, time.Now().UTC(), time.Hour)
+		if err != nil {
+			t.Fatalf("initialize duplicate content: %v", err)
+		}
+		if result.Disposition != ingestion.InitUploadCommittedDeduplicated {
+			t.Fatalf("disposition=%v, want committed deduplication", result.Disposition)
+		}
+		if result.Session != nil || result.VersionID == nil {
+			t.Fatalf("deduplicated result=%+v, want version without an upload session", result)
+		}
+
+		versions, err := h.Repos.Versions.ListByPath(ctx, req.SourceID, req.RelativePath, 10)
+		if err != nil {
+			t.Fatalf("list versions: %v", err)
+		}
+		if len(versions) != 2 {
+			t.Fatalf("version count=%d, want original and deduplicated version", len(versions))
+		}
+		found := false
+		for _, version := range versions {
+			if version.ID == *result.VersionID &&
+				version.ObservationGeneration == req.ObservationGeneration &&
+				version.SizeBytes == req.ExpectedSize {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("deduplicated version %s missing from ledger", *result.VersionID)
+		}
+	})
+
+	t.Run("UploadRepo_InitUpload_DoesNotReuseStagedOrTerminalSession", func(t *testing.T) {
+		states := []ingestion.UploadState{
+			ingestion.UploadStateStaged,
+			ingestion.UploadStateExpired,
+			ingestion.UploadStateSuperseded,
+			ingestion.UploadStateRejected,
+		}
+		for _, state := range states {
+			t.Run(string(state), func(t *testing.T) {
+				h := sharedRepo(t)
+				ctx := context.Background()
+				f := newUploadTestFixture(t, ctx, h)
+				req := uploadTestRequest(f.agentID, f.sourceID, 1, "terminal-session-content")
+				created, err := h.Repos.UploadSessions.InitUpload(ctx, req, time.Now().UTC(), time.Hour)
+				if err != nil {
+					t.Fatalf("create upload session: %v", err)
+				}
+				if created.Session == nil {
+					t.Fatal("expected upload session")
+				}
+				if state == ingestion.UploadStateStaged {
+					if err := h.sharedUpdateOffset(ctx, created.Session.ID, int(created.Session.ExpectedSize)); err != nil {
+						t.Fatalf("set complete offset: %v", err)
+					}
+					if err := h.Repos.UploadSessions.MarkStaged(ctx, ingestion.MarkUploadStagedParams{
+						AgentID:        f.agentID,
+						SessionID:      created.Session.ID,
+						ExpectedSHA256: created.Session.ExpectedSHA256,
+					}, time.Now().UTC()); err != nil {
+						t.Fatalf("mark session staged: %v", err)
+					}
+				} else if err := h.UpdateUploadSessionState(ctx, created.Session.ID, string(state)); err != nil {
+					t.Fatalf("set session state %s: %v", state, err)
+				}
+
+				_, err = h.Repos.UploadSessions.InitUpload(ctx, req, time.Now().UTC(), time.Hour)
+				if !errors.Is(err, ingestion.ErrUploadObservationConflict) {
+					t.Fatalf("error=%v, want observation conflict for %s session", err, state)
+				}
+			})
 		}
 	})
 
@@ -873,7 +1027,7 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 			{
 				name:     "new offset exceeds expected size",
 				expected: 0,
-				next:     11,
+				next:     session.ExpectedSize + 1,
 			},
 		}
 

@@ -19,14 +19,14 @@ func testHash(seed string) []byte {
 	return sum[:]
 }
 
-func seedAgent(t *testing.T, ctx context.Context, shrepo *SharedRepoForDBBackends, repos *factory.Repositories, name string) (string, []byte) {
+func seedAgent(t *testing.T, ctx context.Context, shrepo *SharedRepoForDBBackends, repos *factory.Repositories, name string) (agent.Agent, []byte) {
 	t.Helper()
 
 	id := uuid.NewString()
 	hash := testHash(uuid.NewString())
 	expires := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Microsecond)
 
-	err := repos.Agents.Create(ctx, agent.CreateAgentParams{
+	created, err := repos.Agents.Create(ctx, agent.CreateAgentParams{
 		ID:                  id,
 		Name:                name,
 		CredentialExpiresAt: expires,
@@ -46,7 +46,7 @@ func seedAgent(t *testing.T, ctx context.Context, shrepo *SharedRepoForDBBackend
 		}
 	})
 
-	return id, hash
+	return created, hash
 }
 
 func runAgentSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRepoForDBBackends) {
@@ -54,7 +54,17 @@ func runAgentSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRepoForDBB
 		h := sharedRepo(t)
 		ctx := context.Background()
 
-		id, hash := seedAgent(t, ctx, h, h.Repos, "edge-1")
+		created, hash := seedAgent(t, ctx, h, h.Repos, "edge-1")
+		id := created.ID
+
+		if created.Name != "edge-1" ||
+			created.Status != agent.AgentStatusActive ||
+			!bytes.Equal(created.CredentialHash, hash) ||
+			created.CredentialExpiresAt.IsZero() ||
+			created.CreatedAt.IsZero() ||
+			created.UpdatedAt.IsZero() {
+			t.Fatalf("unexpected agent returned by Create: %+v", created)
+		}
 
 		byID, err := h.Repos.Agents.GetByID(ctx, id)
 		if err != nil {
@@ -98,7 +108,8 @@ func runAgentSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRepoForDBB
 		h := sharedRepo(t)
 		ctx := context.Background()
 
-		id, oldHash := seedAgent(t, ctx, h, h.Repos, "edge-2")
+		created, oldHash := seedAgent(t, ctx, h, h.Repos, "edge-2")
+		id := created.ID
 		seenAt := time.Now().UTC().Truncate(time.Microsecond)
 
 		if err := h.Repos.Agents.UpdateLastSeen(ctx, id, seenAt); err != nil {

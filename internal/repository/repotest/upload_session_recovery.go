@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,7 +42,7 @@ func (f *uploadRecoveryFixture) createSession(
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	content := strings.Repeat("x", 256)
+	content := fmt.Sprintf("%-256s", uuid.NewString())
 	req := uploadTestRequest(f.agentID, f.sourceID, 1, content)
 	req.RelativePath = fmt.Sprintf("recovery/%s.txt", state)
 
@@ -114,31 +113,39 @@ func runUploadSessionRecoverySuite(
 			string(ingestion.UploadStateRejected),
 		}
 
-		expected := make(map[string]ingestion.UploadState, len(states))
+		expected := make(map[string]ingestion.UploadState, 2)
 		for _, state := range states {
 			session := f.createSession(t, state, 0)
-			expected[session.ID] = ingestion.UploadState(state)
+			uploadState := ingestion.UploadState(state)
+			if uploadState == ingestion.UploadStateUploading || uploadState == ingestion.UploadStateStaged {
+				expected[session.ID] = uploadState
+			}
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		sessions, err := f.shared.Repos.UploadSessions.ListForRecovery(ctx)
+		sessions, err := f.shared.Repos.UploadSessions.ListActiveUploadForRecovery(ctx)
 		if err != nil {
-			t.Fatalf("ListForRecovery: %v", err)
+			t.Fatalf("ListActiveUploadForRecovery: %v", err)
 		}
 
 		found := make(map[string]ingestion.UploadState, len(expected))
 		for _, session := range sessions {
-			if _, wanted := expected[session.ID]; wanted {
-				found[session.ID] = session.State
+			if session.AgentID != f.agentID {
+				continue
 			}
+			wantState, ok := expected[session.ID]
+			if !ok {
+				t.Fatalf("recovery query returned unexpected agent session %s", session.ID)
+			}
+			if session.State != wantState {
+				t.Errorf("session %s state=%s, want %s", session.ID, session.State, wantState)
+			}
+			found[session.ID] = session.State
 		}
-
-		for id, state := range expected {
-			if got, ok := found[id]; !ok || got != state {
-				t.Errorf("ListForRecovery session %q state = %q, want %q", id, got, state)
-			}
+		if len(found) != len(expected) {
+			t.Fatalf("agent recovery sessions=%d, want %d", len(found), len(expected))
 		}
 	})
 

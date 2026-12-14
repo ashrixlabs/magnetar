@@ -7,6 +7,7 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/management"
+	"github.com/ashrixlabs/magnetar/internal/repository"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
 	"github.com/jackc/pgx/v5"
 
@@ -84,7 +85,7 @@ func (h *ManagementHandler) GetConfig(ctx context.Context, req *pb.GetConfigRequ
 
 func mapManagementError(err error) error {
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, repository.ErrNotFound):
 		return status.Error(codes.NotFound, "agent not found")
 	case errors.Is(err, management.ErrKnownRevisionAhead):
 		return status.Error(

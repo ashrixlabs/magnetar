@@ -19,7 +19,10 @@ type UploadSessionRepo struct {
 }
 
 func NewUploadSessionRepo(db *sql.DB) *UploadSessionRepo {
-	return &UploadSessionRepo{db: db}
+	return &UploadSessionRepo{
+		db:      db,
+		writeMu: &sync.Mutex{},
+	}
 }
 
 func (r *UploadSessionRepo) InitUpload(ctx context.Context, req ingestion.InitUploadRequest, now time.Time, sessionTTL time.Duration) (ingestion.InitUploadResult, error) {

@@ -55,23 +55,27 @@ func (i *AgentService) Create(ctx context.Context, name string) (IssuedAgent, er
 		CredentialExpiresAt: expiresAt,
 	}
 
-	if err := i.agents.Create(ctx, params, issued.Hash); err != nil {
+	created, err := i.agents.Create(ctx, params, issued.Hash)
+	if err != nil {
 		return IssuedAgent{}, fmt.Errorf("persist agent: %w", err)
 	}
 
 	return IssuedAgent{
-		ID:                  agentID,
-		Name:                name,
-		Status:              AgentStatusActive,
+		ID:                  created.ID,
+		Name:                created.Name,
+		Status:              created.Status,
 		CredentialText:      issued.Plaintext,
-		CredentialHash:      issued.Hash,
-		CredentialExpiresAt: expiresAt,
+		CredentialHash:      created.CredentialHash,
+		CredentialExpiresAt: created.CredentialExpiresAt,
 	}, nil
 }
 
 func (i *AgentService) GetAgentByCredentialHash(ctx context.Context, hash string) (Agent, error) {
 	if ctx.Err() != nil {
 		return Agent{}, ctx.Err()
+	}
+	if len(hash) == sha256.Size {
+		return i.agents.GetByCredentialHash(ctx, []byte(hash))
 	}
 	rawBytes, err := hex.DecodeString(hash)
 	if err != nil {

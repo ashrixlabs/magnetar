@@ -114,16 +114,8 @@ func TestSQLiteRepositories_Compliance(t *testing.T) {
 
 				for _, query := range []string{
 					`DELETE FROM ingested_versions
-					 WHERE session_id IN (
-						SELECT id FROM upload_sessions WHERE agent_id = $1
-					 )`,
-					`DELETE FROM content_objects
-					 WHERE content_sha256 IN (
-						SELECT expected_sha256 FROM upload_sessions WHERE agent_id = $1
-					 )
-					 AND NOT EXISTS (
-						SELECT 1 FROM ingested_versions
-						WHERE content_sha256 = content_objects.content_sha256
+					 WHERE source_id IN (
+						SELECT id FROM sources WHERE agent_id = $1
 					 )`,
 					`DELETE FROM upload_sessions WHERE agent_id = $1`,
 					`DELETE FROM sources WHERE agent_id = $1`,
@@ -132,6 +124,15 @@ func TestSQLiteRepositories_Compliance(t *testing.T) {
 					if _, err := tx.ExecContext(ctx, query, agentID); err != nil {
 						return err
 					}
+				}
+				if _, err := tx.ExecContext(ctx, `
+					DELETE FROM content_objects
+					WHERE NOT EXISTS (
+						SELECT 1 FROM ingested_versions
+						WHERE content_sha256 = content_objects.content_sha256
+					)
+				`); err != nil {
+					return err
 				}
 				return tx.Commit()
 			},

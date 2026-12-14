@@ -52,8 +52,6 @@ type Server struct {
 
 	cleanup    *cleanup.Worker
 	reconciler *reconciliation.Runner // promotion *promotion.Service
-	// recovery  *background.Recovery
-	// cleanup   *background.Cleanup
 }
 
 func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *Server, retErr error) {

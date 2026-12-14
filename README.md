@@ -9,9 +9,9 @@
 It is designed around centrally managed, outbound-only edge agents that discover files in configured sources and transfer their content to a central server.
 The central server validates uploads, verifies content integrity, stores content in S3-compatible object storage, and records committed file versions in a database.
 
-The edge agent and downstream outbox are still under development. This repository
-currently provides the central server, credential management CLI, data
-repositories, and storage/recovery implementation.
+A finite, one-shot upload agent is available for local and controlled test
+runs. The continuously scanning, centrally managed edge agent and downstream
+outbox are still under development.
 
 It is designed for organizations that need to work with data stored behind firewalls, private networks, and isolated infrastructure without exposing inbound services to those environments.
 
@@ -31,8 +31,7 @@ Magnetar is designed around a small set of principles:
 
 ## Target end-to-end flow
 
-The following describes the intended agent-to-server flow. The edge-agent
-implementation and management UI are not available yet.
+The intended agent-to-server flow is:
 
 1.  An agent scans a configured source and observes files.
 2.  The agent initializes an upload with the server.
@@ -48,7 +47,7 @@ implementation and management UI are not available yet.
 ![Architecture2](docs/assets/arch2.jpg)
 
 -   **Central server:** authenticates agent identities, coordinates uploads, records versions, and runs background ingestion workers.
--   **Edge agent:** planned to scan configured local sources and send file content to the server over outbound gRPC/TLS.
+-   **Edge agent:** the simplified command uploads a finite directory of files over outbound gRPC; continuous scanning and managed configuration are not implemented.
 -   **Metadata database:** stores identities configuration revisions, upload sessions, content-object metadata, and ingested versions. SQLite and PostgreSQL backends are supported.
 -   **Staging storage:** temporary server-side filesystem storage used during resumable uploads and verification.
 -   **Object storage:** S3-compatible storage for committed content.
@@ -69,8 +68,7 @@ It is not intended to be:
 
 ## Getting started
 
-The edge agent and management UI are not implemented yet. The currently
-usable server workflow is documented here:
+The server workflow is documented here:
 
 -   [Getting started](docs/06-getting-started.md)
 -   [Configuration](docs/07-configuration.md)
@@ -85,6 +83,38 @@ go build -o magnetar-server ./cmd/magnetar-server
 
 Before starting, provide working SQLite/PostgreSQL and S3-compatible storage
 settings in [configs/magnetar.yaml](configs/magnetar.yaml).
+
+### One-shot upload agent
+
+The simplified uploader is useful for exercising the ingestion protocol
+against a server you control. It generates a finite set of payloads, then
+uploads regular files from the configured source directory.
+
+1. Copy `cmd/magnetar-agent/agent.example.yaml` to
+   `cmd/magnetar-agent/agent.yaml` and set each configured agent's registered
+   `source_id`.
+2. Set each `authorization_env` variable to the full Authorization value, for
+   example `Bearer <issued-credential>`.
+3. Generate payloads and run the uploader:
+
+```bash
+sh cmd/magnetar-agent/payloads/generate.sh -config ./agent.yaml
+go run ./cmd/magnetar-agent -config ./cmd/magnetar-agent/agent.yaml
+```
+
+The agent list configures the number of logical agents; each entry must use its
+own Authorization value and source. `workers_per_agent` controls concurrent uploads.
+The client enforces finite file, payload-size, and concurrency limits. Cleartext
+gRPC is restricted to loopback addresses; use TLS for any non-loopback server.
+The local SQLite database records observation generations, state transitions,
+server offsets, and per-attempt/per-chunk timings. A
+`FINALIZE_ACKNOWLEDGED` state means server-side verification accepted the
+upload; object promotion/commit may still be pending. Each configured agent
+sends a heartbeat before uploads and periodically while uploads are running;
+the heartbeat includes local upload health and the locally cached config
+revision. New server JSON config snapshots are validated and cached in SQLite.
+Since the server currently accepts a generic JSON object without defining
+uploader settings, the snapshot is not used to override local YAML settings.
 
 
 ## Documentation
@@ -112,8 +142,8 @@ failure-model testing.
   SQLite/PostgreSQL repositories.
 - **In progress:** integration tests, failure-model tests, process restart
   tests, and server hardening.
-- **Not yet implemented:** the edge agent, downstream outbox, and complete
-  management API/UI.
+- **In progress:** full continuous edge-agent scanning, managed agent
+  configuration, downstream outbox, and complete management API/UI.
 
 Interfaces, configuration, and operational procedures may change between
 pre-v1 versions.
