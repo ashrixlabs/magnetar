@@ -83,7 +83,7 @@ For IT-06, inject the failure after the staging file has been written and synced
 
 ---
 
-# 3. Finalization and promotion failures
+# 3. Finalization and commit failures
 
 These scenarios exercise the boundary between staged data, object storage, and authoritative database state.
 
@@ -96,7 +96,7 @@ These scenarios exercise the boundary between staged data, object storage, and a
 | IT-16 | S3 is unavailable during promotion | The `STAGED` session remains retryable. |
 | IT-17 | S3 upload succeeds, but the DB transaction fails | Retry verifies the existing object and completes the logical commit safely. |
 | IT-18 | Server crashes after S3 upload but before DB commit | Restart rediscovers the `STAGED` session and retries promotion. |
-| IT-19 | An existing S3 object contains incorrect content | Magnetar does not silently accept the object as valid. |
+| IT-19 | An existing S3 object contains incorrect content | Magnetar rejects the session upload, until the conflicting file is deleted from the object storage and so a new upload can starts and commits it. |
 | IT-20 | Promotion worker crashes while processing a batch | Unfinished `STAGED` work is rediscovered. |
 | IT-21 | Multiple workers encounter the same staged session | No duplicate or inconsistent logical commit occurs. |
 

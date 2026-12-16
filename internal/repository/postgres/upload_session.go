@@ -523,6 +523,8 @@ func (r *UploadSessionRepo) GetForUpload(ctx context.Context, params ingestion.G
 			durable_offset,
 			staging_key,
 			state,
+			last_error_code,
+			last_error_message,
 			expires_at,
 			created_at,
 			updated_at
@@ -664,7 +666,8 @@ func loadActiveUpload(
 			id, agent_id, source_id, relative_path,
 			observation_generation, expected_size, expected_sha256,
 			source_mtime_ns, source_ctime_ns, durable_offset,
-			staging_key, state, expires_at, created_at, updated_at
+			staging_key, state, last_error_code, last_error_message,
+			expires_at, created_at, updated_at
 		FROM upload_sessions
 		WHERE source_id = $1
 		  AND relative_path = $2
@@ -684,8 +687,9 @@ func loadSessionByGeneration(
 		SELECT
 			id, agent_id, source_id, relative_path,
 			observation_generation, expected_size, expected_sha256,
-			source_mtime_ns, source_ctime_ns, durable_offset,
-			staging_key, state, expires_at, created_at, updated_at
+			source_mtime_ns, source_ctime_ns, durable_offset, staging_key, 
+			state, last_error_code, last_error_message,
+			expires_at, created_at, updated_at
 		FROM upload_sessions
 		WHERE source_id = $1
 		  AND relative_path = $2
@@ -711,6 +715,8 @@ func scanUploadSession(row pgx.Row) (ingestion.UploadSession, error) {
 		&s.DurableOffset,
 		&s.StagingKey,
 		&state,
+		&s.LastErrorCode,
+		&s.LastErrorMessage,
 		&s.ExpiresAt,
 		&s.CreatedAt,
 		&s.UpdatedAt,

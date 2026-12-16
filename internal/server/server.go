@@ -49,7 +49,7 @@ type Server struct {
 
 	closeDB        func() error
 	repositories   *factory.Repositories
-	storage        *s3.Store
+	storage        s3.ObjectStore
 	stagingStorage staging.Storage
 
 	grpcServer *grpcTransport.Server

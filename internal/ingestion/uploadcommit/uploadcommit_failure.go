@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
@@ -26,13 +27,14 @@ const (
 
 // Codes stored in upload_sessions.last_error_code.
 const (
-	CodeInvalidSession      = "INVALID_SESSION"
-	CodeStagingMissing      = "STAGING_MISSING"
-	CodeStagingSizeMismatch = "STAGING_SIZE_MISMATCH"
-	CodeStagingHashMismatch = "STAGING_HASH_MISMATCH"
-	CodePromotionConflict   = "PROMOTION_CONFLICT"
-	CodePromotionFailed     = "PROMOTION_FAILED" // transient, retried
-	CodePromotionPanic      = "PROMOTION_PANIC"  // transient, retried
+	CodeInvalidSession          = "INVALID_SESSION"
+	CodeStagingMissing          = "STAGING_MISSING"
+	CodeStagingSizeMismatch     = "STAGING_SIZE_MISMATCH"
+	CodeStagingHashMismatch     = "STAGING_HASH_MISMATCH"
+	CodePromotionConflict       = "PROMOTION_CONFLICT"
+	CodeObjectIntegrityConflict = "OBJECT_INTEGRITY_CONFLICT"
+	CodePromotionFailed         = "PROMOTION_FAILED" // transient, retried
+	CodePromotionPanic          = "PROMOTION_PANIC"  // transient, retried
 )
 
 // promotionError carries a failure classification through error wrapping.
@@ -63,6 +65,8 @@ func classify(err error) (code string, permanent bool) {
 		return CodePromotionConflict, true
 	case errors.Is(err, ingestion.ErrContentObjectSizeConflict):
 		return CodePromotionConflict, true
+	case errors.Is(err, s3.ErrObjectIntegrityConflict):
+		return CodeObjectIntegrityConflict, true
 	}
 
 	// Everything else (S3 timeouts, DB errors, queue pressure, an existing

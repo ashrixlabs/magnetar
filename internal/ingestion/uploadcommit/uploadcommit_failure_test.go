@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
@@ -24,6 +25,7 @@ func TestClassify(t *testing.T) {
 		{"size conflict", ingestion.ErrContentObjectSizeConflict, CodePromotionConflict, true},
 		{"generic error is transient", errors.New("s3 timeout"), CodePromotionFailed, false},
 		{"staging missing sentinel alone is transient until wrapped", staging.ErrStagingFileMissing, CodePromotionFailed, false},
+		{"existing object integrity conflict", fmt.Errorf("verify existing object: %w", s3.ErrObjectIntegrityConflict), CodeObjectIntegrityConflict, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

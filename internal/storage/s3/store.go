@@ -24,6 +24,7 @@ type ObjectInfo struct {
 }
 
 var ErrObjectNotFound = errors.New("object not found")
+var ErrObjectIntegrityConflict = errors.New("object integrity conflict")
 
 type Store struct {
 	client *Client
@@ -195,11 +196,8 @@ func (s *Store) Verify(ctx context.Context, objectKey string, expectedSHA256 []b
 
 	if info.Size != expectedSize {
 		return false, fmt.Errorf(
-			"object %q has size %d; expected %d",
-			objectKey,
-			info.Size,
-			expectedSize,
-		)
+			"%w: object %q has size %d; expected %d",
+			ErrObjectIntegrityConflict, objectKey, info.Size, expectedSize)
 	}
 
 	body, err := s.Get(ctx, objectKey)
@@ -217,19 +215,16 @@ func (s *Store) Verify(ctx context.Context, objectKey string, expectedSHA256 []b
 
 	if n != expectedSize {
 		return false, fmt.Errorf(
-			"object %q returned %d bytes; expected %d",
-			objectKey,
-			n,
-			expectedSize,
-		)
+			"%w: object %q content SHA-256 does not match",
+			ErrObjectIntegrityConflict, objectKey)
 	}
 
 	actual := hash.Sum(nil)
 
 	if !equalBytes(actual, expectedSHA256) {
 		return false, fmt.Errorf(
-			"object %q content SHA-256 does not match",
-			objectKey,
+			"%w: object %q content SHA-256 does not match",
+			ErrObjectIntegrityConflict, objectKey,
 		)
 	}
 

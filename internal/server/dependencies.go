@@ -19,7 +19,7 @@ type Dependencies struct {
 	// CloseDB releases the database.
 	CloseDB func() error
 
-	ObjectStore *s3.Store
+	ObjectStore s3.ObjectStore
 
 	// Staging must support List so startup recovery can find orphans.
 	Staging staging.Storage

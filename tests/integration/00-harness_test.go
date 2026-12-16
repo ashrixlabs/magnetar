@@ -18,6 +18,7 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/config"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/ashrixlabs/magnetar/internal/server"
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
@@ -31,6 +32,8 @@ import (
 const lcChunk = 16 * 1024 // 100_003-byte files = 6 full chunks + a short tail
 
 var errInjected = errors.New("injected failure")
+var errS3Down = errors.New("injected: object storage unavailable")
+
 
 // Fail fast if any test fails in the steps
 func stepper(t *testing.T) func(string, func(*testing.T)) {
@@ -63,6 +66,7 @@ type Harness struct {
 	Database       testutil.TestDB
 	DecoratedRepos *testutil.DecoratedRepositories //Same with the factory repo, but with error injection method
 	Objects        *s3.Store
+	ObjectsDec     *testutil.ObjectStoreDecorator // S3 fault injection; survives Restart
 	Staging        *testutil.Staging
 	StagingDec     *testutil.StagingDecorator
 	Server         *server.Server
@@ -85,7 +89,6 @@ func NewHarness(t *testing.T) *Harness {
 	os.Setenv("MAGNETAR_TEST_S3_BUCKET", "magnetar-test")
 	os.Setenv("MAGNETAR_TEST_S3_ACCESS_KEY", "admin")
 	os.Setenv("MAGNETAR_TEST_S3_SECRET_KEY", "password123")
-	
 
 	db := testutil.NewTestDB(t)        //uses sqlite if env MAGNETAR_TEST_DATABASE_URL is set
 	objs := testutil.NewObjectStore(t) // skips when S3 env is not configured
@@ -115,6 +118,7 @@ func NewHarness(t *testing.T) *Harness {
 		Cfg:            cfg,
 		Database:       db,
 		Objects:        objs.Store,
+		ObjectsDec:     objs.Decorator(),
 		DecoratedRepos: decoratedRepos,
 		Staging:        stg,
 		StagingDec:     stg.Decorator(),
@@ -164,7 +168,7 @@ func (h *Harness) startServer(t *testing.T, lis net.Listener) {
 	srv, err := server.NewServerWithDependencies(runCtx, h.Cfg, testLogger(),
 		server.Dependencies{
 			Repositories: h.DecoratedRepos.Repositories(),
-			ObjectStore:  h.Objects,
+			ObjectStore:  h.ObjectsDec,
 			Staging:      h.StagingDec,
 			CloseDB:      h.Database.Close,
 		}, server.Options{Listener: lis})
@@ -284,6 +288,63 @@ func (h *Harness) UploadRange(t *testing.T, ctx context.Context, sid string, f T
 	}
 }
 
+func (h *Harness) UploadAll(t *testing.T, ctx context.Context, f TestFile) string {
+	t.Helper()
+	sid := h.OpenUpload(t, ctx, f, 1).GetSessionId()
+	h.UploadRange(t, ctx, sid, f, 0, len(f.Data))
+	return sid
+}
+
+func (h *Harness) Finalize(ctx context.Context, sid string) error {
+	_, err := h.Client.FinalizeUpload(ctx, &pb.FinalizeUploadRequest{UploadSessionId: sid},
+		grpc.WaitForReady(true))
+	return err
+}
+
+func (h *Harness) FinalizeConcurrently(t *testing.T, ctx context.Context, sid string, n int) {
+	t.Helper()
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := range n {
+		wg.Add(1)
+		go func() { defer wg.Done(); errs[i] = h.Finalize(ctx, sid) }()
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("finalize #%d: %v", i, err)
+		}
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
+}
+
+func (h *Harness) ObjectKey(t *testing.T, f TestFile) string {
+	t.Helper()
+	key, err := s3.ObjectKey(f.SHA[:])
+	if err != nil {
+		t.Fatalf("object key: %v", err)
+	}
+	return key
+}
+
+// ObjectPresent reports whether a verified object (right size and SHA) exists.
+func (h *Harness) ObjectPresent(t *testing.T, ctx context.Context, f TestFile) bool {
+	t.Helper()
+	ok, err := h.Objects.Verify(ctx, h.ObjectKey(t, f), f.SHA[:], int64(len(f.Data)))
+	if err != nil {
+		t.Fatalf("verify object: %v", err)
+	}
+	return ok
+}
+
+// CleanupObject removes the content-addressed object when the test ends.
+func (h *Harness) CleanupObject(t *testing.T, f TestFile) {
+	key := h.ObjectKey(t, f)
+	t.Cleanup(func() { _ = h.Objects.Delete(context.Background(), key) })
+}
+
 // AssertProgress: DB offset, and bytes on disk, both equal want.
 func (h *Harness) AssertProgress(t *testing.T, sid string, want int64) {
 	t.Helper()
@@ -294,6 +355,53 @@ func (h *Harness) AssertProgress(t *testing.T, sid string, want int64) {
 		t.Fatalf("staging file size = %d, want %d", got, want)
 	}
 }
+
+func (h *Harness) AssertVersionCount(t *testing.T, ctx context.Context, f TestFile, want int) {
+	t.Helper()
+	versions, err := h.DecoratedRepos.Versions.ListByPath(ctx, h.SourceID, f.Path, 10)
+	if err != nil {
+		t.Fatalf("list versions: %v", err)
+	}
+	if len(versions) != want {
+		t.Fatalf("versions of %s = %d, want %d", f.Path, len(versions), want)
+	}
+}
+
+
+func (h *Harness) AssertNoLogicalCommit(t *testing.T, ctx context.Context, f TestFile) {
+	t.Helper()
+	if _, err := h.DecoratedRepos.Versions.GetLatest(ctx, h.SourceID, f.Path); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("latest version of %s: err = %v, want ErrNotFound", f.Path, err)
+	}
+	if _, err := h.DecoratedRepos.ContentObjects.GetBySHA256(ctx, f.SHA[:]); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("content object: err = %v, want ErrNotFound", err)
+	}
+}
+
+func (h *Harness) AssertStaged(t *testing.T, sid string, wantCode string) {
+	t.Helper()
+	s := h.Session(t, sid)
+	if s.State != ingestion.UploadStateStaged {
+		t.Fatalf("session state = %s, want STAGED (retryable)", s.State)
+	}
+	if wantCode != "" && (s.LastErrorCode == nil || *s.LastErrorCode != wantCode) {
+		t.Fatalf("last_error_code = %v, want %s", s.LastErrorCode, wantCode)
+	}
+}
+
+// failCommitOnce makes the first version commit fail, i.e. after S3 upload.
+func (h *Harness) failCommitOnce() {
+	repo := h.DecoratedRepos.Versions
+	real := repo.IngestedVersionRepository
+	var failed atomic.Bool
+	repo.CommitFn = func(ctx context.Context, p ingestion.CommitVersionParams) error {
+		if failed.CompareAndSwap(false, true) {
+			return errInjected
+		}
+		return real.Commit(ctx, p)
+	}
+}
+
 
 func (h *Harness) StagingSizeOrZero(t *testing.T, sid string) int64 {
 	t.Helper()
@@ -399,6 +507,16 @@ func (h *Harness) VerifyCommitted(t *testing.T, ctx context.Context, sid string,
 	if !bytes.Equal(stored, f.Data) {
 		t.Fatalf("stored object differs from source (%d vs %d bytes)", len(stored), len(f.Data))
 	}
+}
+
+// CountPuts counts real S3 uploads made by the server.
+func (h *Harness) CountPuts() *atomic.Int32 {
+	var n atomic.Int32
+	h.ObjectsDec.PutFn = func(ctx context.Context, key string, body io.Reader, size int64, hash []byte) (s3.ObjectInfo, error) {
+		n.Add(1)
+		return h.Objects.Put(ctx, key, body, size, hash)
+	}
+	return &n
 }
 
 // TestFile is a payload with its precomputed digest.
