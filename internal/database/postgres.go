@@ -57,7 +57,7 @@ func Migrate(ctx context.Context, db *pgxpool.Pool, logger *slog.Logger) error {
 		sqlDB,
 		migrations.Files,
 		// goose.WithLogger(&gooseSlogAdapter{l: logger}),
-		goose.WithVerbose(true),
+		// goose.WithVerbose(true),
 	)
 	if err != nil {
 		return fmt.Errorf("create Goose migration provider: %w", err)

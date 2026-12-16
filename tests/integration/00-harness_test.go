@@ -1,12 +1,17 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,12 +20,38 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/server"
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
+	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 	"github.com/ashrixlabs/magnetar/internal/testutil"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 )
+
+const lcChunk = 16 * 1024 // 100_003-byte files = 6 full chunks + a short tail
+
+var errInjected = errors.New("injected failure")
+
+// Fail fast if any test fails in the steps
+func stepper(t *testing.T) func(string, func(*testing.T)) {
+	return func(name string, fn func(*testing.T)) {
+		t.Helper()
+		if !t.Run(name, fn) {
+			t.FailNow()
+		}
+	}
+}
+
+func Eventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); {
+		if cond() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("timed out after %s waiting for %s", timeout, what)
+}
 
 // Harness is a real Magnetar server (real SQLite, real staging directory,
 // real S3-compatible store, real gRPC) plus an authenticated client.
@@ -33,31 +64,40 @@ type Harness struct {
 	DecoratedRepos *testutil.DecoratedRepositories //Same with the factory repo, but with error injection method
 	Objects        *s3.Store
 	Staging        *testutil.Staging
+	StagingDec     *testutil.StagingDecorator
 	Server         *server.Server
 	Client         pb.IngestionServiceClient
+	conn           *grpc.ClientConn
 
 	AgentID  string
 	SourceID string
 
 	credential string
+
+	listenAddr string
+	stopServer func()
 }
 
 func NewHarness(t *testing.T) *Harness {
 	t.Helper()
+	os.Setenv("MAGNETAR_TEST_DATABASE_URL", "postgres://postgres:12345678@localhost:5432/magnetar_test?sslmode=disable")
+	os.Setenv("MAGNETAR_TEST_S3_ENDPOINT", "http://localhost:9000")
+	os.Setenv("MAGNETAR_TEST_S3_BUCKET", "magnetar-test")
+	os.Setenv("MAGNETAR_TEST_S3_ACCESS_KEY", "admin")
+	os.Setenv("MAGNETAR_TEST_S3_SECRET_KEY", "password123")
+	
 
 	db := testutil.NewTestDB(t)        //uses sqlite if env MAGNETAR_TEST_DATABASE_URL is set
 	objs := testutil.NewObjectStore(t) // skips when S3 env is not configured
 	decoratedRepos := db.Decorated()
 	stg := testutil.NewStaging(t)
 
-
 	cfg := config.DefaultConfig()
 
 	cfg.Database.Driver = db.DbType()
-	cfg.Database.DSN = os.Getenv("MAGNETAR_TEST_DATABASE_URL")
+	cfg.Database.DSN = "test"
 	cfg.Storage.Bucket = os.Getenv("MAGNETAR_TEST_S3_BUCKET")
 	cfg.Staging.Directory = stg.Root
-
 
 	// DefaultConfig ships tiny dev limits (10s TTL, 4 KiB staging quota).
 	cfg.Ingestion.UploadSessionTTL = config.Duration(10 * time.Minute)
@@ -65,51 +105,24 @@ func NewHarness(t *testing.T) *Harness {
 	cfg.Ingestion.MaxStagingBytes = 256 << 20
 	cfg.Ingestion.PromotionScanInterval = config.Duration(200 * time.Millisecond)
 
-
-
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
 	t.Cleanup(func() { _ = lis.Close() })
 
-	runCtx, cancel := context.WithCancel(context.Background())
-
-	srv, err := server.NewServerWithDependencies(
-		runCtx, cfg, testLogger(),
-		server.Dependencies{
-			Repositories: decoratedRepos.Repositories(),
-			ObjectStore:  objs.Store,
-			Staging:      stg.Decorator(),
-			CloseDB:      db.Close,
-		},
-		server.Options{Listener: lis},
-	)
-	if err != nil {
-		cancel()
-		_ = stg.Close()
-		t.Fatalf("create server: %v", err)
+	h := &Harness{
+		Cfg:            cfg,
+		Database:       db,
+		Objects:        objs.Store,
+		DecoratedRepos: decoratedRepos,
+		Staging:        stg,
+		StagingDec:     stg.Decorator(),
+		listenAddr:     lis.Addr().String(),
 	}
 
-	runErr := make(chan error, 1)
-	go func() { runErr <- srv.Run(runCtx) }()
-
-	t.Cleanup(func() {
-		cancel()
-		shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		defer stop()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			t.Errorf("shutdown server: %v", err)
-		}
-		select {
-		case err := <-runErr:
-			if err != nil {
-				t.Errorf("server run: %v", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("server Run did not return after shutdown")
-		}
-	})
+	h.startServer(t, lis)
+	t.Cleanup(func() { h.stopServer() }) // calls the *current* server's stop
 
 	// Register an agent through the real credential service so the gRPC
 	// auth interceptor accepts the bearer token.
@@ -119,27 +132,90 @@ func NewHarness(t *testing.T) *Harness {
 	}
 	source := db.SeedSource(t, issued.ID, 0)
 
+	h.connectClient(t)
+	t.Cleanup(func() { _ = h.conn.Close() })
+	h.AgentID, h.SourceID, h.credential = issued.ID, source.ID, issued.CredentialText
+	return h
+}
+
+func (h *Harness) connectClient(t *testing.T) {
+	t.Helper()
+	if h.conn != nil {
+		if err := h.conn.Close(); err != nil {
+			t.Fatalf("close gRPC client connection: %v", err)
+		}
+	}
+
 	conn, err := grpc.NewClient(
-		lis.Addr().String(),
+		h.listenAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)
 	if err != nil {
 		t.Fatalf("dial server: %v", err)
 	}
-	t.Cleanup(func() { _ = conn.Close() })
+	h.conn = conn
+	h.Client = pb.NewIngestionServiceClient(conn)
+}
 
-	return &Harness{
-		Cfg:            cfg,
-		Database:       db,
-		DecoratedRepos: decoratedRepos,
-		Objects:        objs.Store,
-		Staging:        stg,
-		Server:         srv,
-		Client:         pb.NewIngestionServiceClient(conn),
-		AgentID:        issued.ID,
-		SourceID:       source.ID,
-		credential:     issued.CredentialText,
+func (h *Harness) startServer(t *testing.T, lis net.Listener) {
+	t.Helper()
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	srv, err := server.NewServerWithDependencies(runCtx, h.Cfg, testLogger(),
+		server.Dependencies{
+			Repositories: h.DecoratedRepos.Repositories(),
+			ObjectStore:  h.Objects,
+			Staging:      h.StagingDec,
+			CloseDB:      h.Database.Close,
+		}, server.Options{Listener: lis})
+	if err != nil {
+		cancel()
+		_ = h.Staging.Close()
+		t.Fatalf("create server: %v", err)
 	}
+	h.Server = srv
+
+	runErr := make(chan error, 1)
+	go func() { runErr <- srv.Run(runCtx) }()
+
+	var once sync.Once
+	h.stopServer = func() {
+		once.Do(func() {
+			cancel()
+			sctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+			defer stop()
+			if err := srv.Shutdown(sctx); err != nil {
+				t.Errorf("shutdown server: %v", err)
+			}
+			select {
+			case err := <-runErr:
+				if err != nil {
+					t.Errorf("server run: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("server Run did not return after shutdown")
+			}
+		})
+	}
+}
+
+// Restart stops the server gracefully and starts a new one on the same
+// database, staging directory, bucket and address, so startup recovery runs.
+// NOTE: graceful restart, not a crash or power loss (plan principle 4).
+func (h *Harness) Restart(t *testing.T) {
+	t.Helper()
+	h.stopServer() // the server closes the DB and staging
+	h.Database.Reopen(t)
+	h.DecoratedRepos = h.Database.Decorated()
+	h.Staging.Reopen(t)
+	h.StagingDec = h.Staging.Decorator()
+
+	lis, err := net.Listen("tcp", h.listenAddr)
+	if err != nil {
+		t.Fatalf("re-listen on %s: %v", h.listenAddr, err)
+	}
+	h.startServer(t, lis)
+	h.connectClient(t)
 }
 
 // Ctx returns a bounded, authenticated RPC context.
@@ -163,11 +239,99 @@ func (h *Harness) Session(t *testing.T, sessionID string) ingestion.UploadSessio
 	return s
 }
 
+func (h *Harness) OpenUpload(t *testing.T, ctx context.Context, f TestFile, gen int64) *pb.OpenOrResumeUploadResponse {
+	t.Helper()
+
+	resp, err := h.Client.OpenOrResumeUpload(ctx, &pb.OpenOrResumeUploadRequest{
+		SourceId:              h.SourceID,
+		RelativePath:          f.Path,
+		ObservationGeneration: gen,
+		ExpectedSize:          int64(len(f.Data)),
+		ExpectedSha256:        f.SHA[:],
+		SourceMtimeNs:         1_700_000_000_000_000_000,
+		SourceCtimeNs:         1_700_000_000_000_000_001,
+	}, grpc.WaitForReady(true))
+
+	if err != nil {
+		t.Fatalf("OpenOrResumeUpload(%s, gen %d): %v", f.Path, gen, err)
+	}
+	return resp
+}
+
+func (h *Harness) SendChunk(ctx context.Context, sid string, f TestFile, off, end int) (*pb.UploadChunkResponse, error) {
+	return h.Client.UploadChunk(ctx, &pb.UploadChunkRequest{
+		UploadSessionId: sid,
+		Offset:          uint64(off),
+		Data:            f.Data[off:end],
+	}, grpc.WaitForReady(true))
+}
+
+// UploadRange sends f.Data[from:to] and requires each chunk to be a fresh,
+// durably acknowledged write.
+func (h *Harness) UploadRange(t *testing.T, ctx context.Context, sid string, f TestFile, from, to int) {
+	t.Helper()
+	for off := from; off < to; {
+		end := min(off+lcChunk, to)
+		resp, err := h.SendChunk(ctx, sid, f, off, end)
+		if err != nil {
+			t.Fatalf("UploadChunk at offset %d: %v", off, err)
+		}
+		if resp.GetDuplicate() || resp.GetDurableOffset() != uint64(end) {
+			t.Fatalf("offset %d: duplicate=%v ack=%d, want fresh ack %d",
+				off, resp.GetDuplicate(), resp.GetDurableOffset(), end)
+		}
+		off = end
+	}
+}
+
+// AssertProgress: DB offset, and bytes on disk, both equal want.
+func (h *Harness) AssertProgress(t *testing.T, sid string, want int64) {
+	t.Helper()
+	if got := h.Session(t, sid).DurableOffset; got != want {
+		t.Fatalf("database durable_offset = %d, want %d", got, want)
+	}
+	if got := h.StagingSize(t, sid); got != want {
+		t.Fatalf("staging file size = %d, want %d", got, want)
+	}
+}
+
+func (h *Harness) StagingSizeOrZero(t *testing.T, sid string) int64 {
+	t.Helper()
+	f, err := h.Staging.FS.Open(sid)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, staging.ErrStagingFileMissing) {
+		return 0
+	}
+	if err != nil {
+		t.Fatalf("open staging file: %v", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatalf("stat staging file: %v", err)
+	}
+	return info.Size()
+}
+
+func (h *Harness) StagingPrefixEquals(t *testing.T, sid string, f TestFile, n int) {
+	t.Helper()
+	file, err := h.Staging.FS.Open(sid)
+	if err != nil {
+		t.Fatalf("open staging file: %v", err)
+	}
+	defer file.Close()
+	got := make([]byte, n)
+	if _, err := file.ReadAt(got, 0); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("read staging file: %v", err)
+	}
+	if !bytes.Equal(got, f.Data[:n]) {
+		t.Fatalf("first %d staged bytes differ from the source", n)
+	}
+}
 
 // StagingSize returns the on-disk size of a session's staging file.
 func (h *Harness) StagingSize(t *testing.T, sessionID string) int64 {
 	t.Helper()
-	f, err := h.Staging.Decorator().Open(sessionID)
+	f, err := h.StagingDec.Open(sessionID)
 	if err != nil {
 		t.Fatalf("open staging file %s: %v", sessionID, err)
 	}
@@ -177,6 +341,64 @@ func (h *Harness) StagingSize(t *testing.T, sessionID string) int64 {
 		t.Fatalf("stat staging file %s: %v", sessionID, err)
 	}
 	return info.Size()
+}
+
+// FailNextOffsetCommit fails the next AdvanceOffset once, i.e. after the chunk
+// bytes were already written and synced to staging.
+func (h *Harness) FailNextOffsetCommit() {
+	repo := h.DecoratedRepos.UploadSessions
+	real := repo.UploadSessionRepository
+	var failed atomic.Bool
+	repo.AdvanceOffsetFn = func(ctx context.Context, p ingestion.AdvanceUploadOffsetParams, now time.Time) error {
+		if failed.CompareAndSwap(false, true) {
+			return errInjected
+		}
+		return real.AdvanceOffset(ctx, p, now)
+	}
+}
+
+func (h *Harness) FinishAndVerify(t *testing.T, ctx context.Context, sid string, f TestFile, wantGen int64) {
+	t.Helper()
+	if _, err := h.Client.FinalizeUpload(ctx, &pb.FinalizeUploadRequest{UploadSessionId: sid},
+		grpc.WaitForReady(true)); err != nil {
+		t.Fatalf("FinalizeUpload: %v", err)
+	}
+	h.VerifyCommitted(t, ctx, sid, f, wantGen)
+}
+
+// VerifyCommitted checks session, version, content object and stored bytes.
+func (h *Harness) VerifyCommitted(t *testing.T, ctx context.Context, sid string, f TestFile, wantGen int64) {
+	t.Helper()
+	if got := h.Session(t, sid).State; got != ingestion.UploadStateCommitted {
+		t.Fatalf("session state = %s, want COMMITTED", got)
+	}
+	v, err := h.DecoratedRepos.Versions.GetLatest(ctx, h.SourceID, f.Path)
+	if err != nil {
+		t.Fatalf("latest version: %v", err)
+	}
+	if v.ObservationGeneration != wantGen || v.SizeBytes != int64(len(f.Data)) ||
+		!bytes.Equal(v.ContentSHA256, f.SHA[:]) {
+		t.Fatalf("version = gen %d, %d bytes, sha %x; want gen %d, %d bytes, sha %x",
+			v.ObservationGeneration, v.SizeBytes, v.ContentSHA256, wantGen, len(f.Data), f.SHA)
+	}
+	content, err := h.DecoratedRepos.ContentObjects.GetBySHA256(ctx, f.SHA[:])
+	if err != nil {
+		t.Fatalf("content object: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Objects.Delete(context.Background(), content.ObjectKey) })
+
+	body, err := h.Objects.Get(ctx, content.ObjectKey)
+	if err != nil {
+		t.Fatalf("get object: %v", err)
+	}
+	defer body.Close()
+	stored, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatalf("read object: %v", err)
+	}
+	if !bytes.Equal(stored, f.Data) {
+		t.Fatalf("stored object differs from source (%d vs %d bytes)", len(stored), len(f.Data))
+	}
 }
 
 // TestFile is a payload with its precomputed digest.

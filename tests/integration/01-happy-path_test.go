@@ -11,6 +11,7 @@ import (
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
 )
 
+
 func TestHappyPath(t *testing.T) {
 	h := NewHarness(t)
 	ctx := h.Ctx(t)
@@ -18,32 +19,14 @@ func TestHappyPath(t *testing.T) {
 
 	// 100003 bytes / 16 KiB chunks = 6 full chunks + a short tail.
 	const chunkSize = 16 * 1024
-	file := NewRandomFile(t, "docs/report.bin", 100_003)
+	file := NewRandomFile(t, "docs/report.bin", lcChunk)
 	size := int64(len(file.Data))
+	step := stepper(t)
 
 	var sessionID, versionID, objectKey string
 
-	// Fail fast if any test fails in the steps
-	step := func(name string, fn func(t *testing.T)) {
-		t.Helper()
-		if !t.Run(name, fn) {
-			t.FailNow()
-		}
-	}
-
 	step("open_creates_new_session", func(t *testing.T) {
-		resp, err := h.Client.OpenOrResumeUpload(ctx, &pb.OpenOrResumeUploadRequest{
-			SourceId:              h.SourceID,
-			RelativePath:          file.Path,
-			ObservationGeneration: 1,
-			ExpectedSize:          int64(len(file.Data)),
-			ExpectedSha256:        file.SHA[:],
-			SourceMtimeNs:         int64(1_700_000_000_000_000_000),
-			SourceCtimeNs:         int64(1_700_000_000_000_000_001),
-		})
-		if err != nil {
-			t.Fatalf("OpenOrResumeUpload(%s, gen %d): %v", file.Path, 1, err)
-		}
+		resp := h.OpenUpload(t, ctx, file, 1)
 
 		if resp.GetDisposition() != pb.OpenOrResumeUploadResponse_NEW_SESSION {
 			t.Fatalf("disposition = %v, want NEW_SESSION", resp.GetDisposition())
@@ -186,18 +169,8 @@ func TestHappyPath(t *testing.T) {
 	})
 
 	step("resubmitting_same_observation_is_already_committed", func(t *testing.T) {
-		resp, err := h.Client.OpenOrResumeUpload(ctx, &pb.OpenOrResumeUploadRequest{
-			SourceId:              h.SourceID,
-			RelativePath:          file.Path,
-			ObservationGeneration: 1,
-			ExpectedSize:          int64(len(file.Data)),
-			ExpectedSha256:        file.SHA[:],
-			SourceMtimeNs:         int64(1_700_000_000_000_000_000),
-			SourceCtimeNs:         int64(1_700_000_000_000_000_001),
-		})
-		if err != nil {
-			t.Fatalf("OpenOrResumeUpload(%s, gen %d): %v", file.Path, 1, err)
-		}
+
+		resp := h.OpenUpload(t, ctx, file, 1)
 
 		if resp.GetDisposition() != pb.OpenOrResumeUploadResponse_ALREADY_COMMITTED {
 			t.Fatalf("disposition = %v, want ALREADY_COMMITTED", resp.GetDisposition())
@@ -210,19 +183,8 @@ func TestHappyPath(t *testing.T) {
 	step("same_content_on_new_path_is_deduplicated", func(t *testing.T) {
 		// The content object already exists, so no bytes are transferred.
 		copyFile := TestFile{Path: "docs/copy.bin", Data: file.Data, SHA: file.SHA}
-		resp, err := h.Client.OpenOrResumeUpload(ctx, &pb.OpenOrResumeUploadRequest{
-			SourceId:              h.SourceID,
-			RelativePath:          copyFile.Path,
-			ObservationGeneration: 1,
-			ExpectedSize:          int64(len(copyFile.Data)),
-			ExpectedSha256:        copyFile.SHA[:],
-			SourceMtimeNs:         int64(1_700_000_000_000_000_000),
-			SourceCtimeNs:         int64(1_700_000_000_000_000_001),
-		})
 
-		if err != nil {
-			t.Fatalf("OpenOrResumeUpload(%s, gen %d): %v", file.Path, 1, err)
-		}
+		resp := h.OpenUpload(t, ctx, copyFile, 1)
 
 		if resp.GetDisposition() != pb.OpenOrResumeUploadResponse_COMMITTED_DEDUPLICATED {
 			t.Fatalf("disposition = %v, want COMMITTED_DEDUPLICATED", resp.GetDisposition())
@@ -253,18 +215,8 @@ func TestHappyPath(t *testing.T) {
 	step("new_generation_keeps_both_logical_versions", func(t *testing.T) {
 		// Same path, newer generation, unchanged content: a new logical
 		// version that reuses the object (INV-027).
-		resp, err := h.Client.OpenOrResumeUpload(ctx, &pb.OpenOrResumeUploadRequest{
-			SourceId:              h.SourceID,
-			RelativePath:          file.Path,
-			ObservationGeneration: 2,
-			ExpectedSize:          int64(len(file.Data)),
-			ExpectedSha256:        file.SHA[:],
-			SourceMtimeNs:         int64(1_700_000_000_000_000_000),
-			SourceCtimeNs:         int64(1_700_000_000_000_000_001),
-		})
-		if err != nil {
-			t.Fatalf("OpenOrResumeUpload(%s, gen %d): %v", file.Path, 1, err)
-		}
+
+		resp := h.OpenUpload(t, ctx, file, 2)
 
 		if resp.GetDisposition() != pb.OpenOrResumeUploadResponse_COMMITTED_DEDUPLICATED {
 			t.Fatalf("disposition = %v, want COMMITTED_DEDUPLICATED", resp.GetDisposition())

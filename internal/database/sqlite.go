@@ -84,7 +84,7 @@ func MigrateSQLite(ctx context.Context, db *sql.DB, logger *slog.Logger) error {
 		goose.DialectSQLite3,
 		db,
 		sqlitemigrations.Files,
-		goose.WithVerbose(true),
+		// goose.WithVerbose(true),
 	)
 	if err != nil {
 		return fmt.Errorf("create Goose SQLite migration provider: %w", err)
