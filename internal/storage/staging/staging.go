@@ -31,9 +31,5 @@ type Storage interface {
 	Remove(sessionID string) error
 	Close() error
 	TotalSize() (int64, error)
-}
-
-type RecoveryStorage interface {
-	Storage
 	List() ([]Entry, error)
 }

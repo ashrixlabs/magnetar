@@ -20,6 +20,7 @@ type TestDB interface {
 	Close() error
 	SeedAgent(t testing.TB, name string) agent.Agent
 	SeedSource(t testing.TB, agentID string, maxFileBytes int64) agent.Source
+	DbType() string
 }
 
 

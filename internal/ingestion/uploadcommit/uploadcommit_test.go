@@ -301,7 +301,8 @@ func TestService_Promote_Success(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version.SessionID != upload.ID || !bytes.Equal(version.ContentSHA256, upload.ExpectedSHA256) {
+	versionSessionID := *version.SessionID
+	if versionSessionID != upload.ID || !bytes.Equal(version.ContentSHA256, upload.ExpectedSHA256) {
 		t.Fatalf("committed version = %+v, want session %q", version, upload.ID)
 	}
 	object, err := fixture.db.Repositories().ContentObjects.GetBySHA256(context.Background(), upload.ExpectedSHA256)

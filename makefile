@@ -23,3 +23,27 @@ run-agent:
 
 proto:
 	buf generate
+
+
+# --- Integration tests (start MinIO first: docker compose -f docker-compose.test.yml up -d) ---
+.PHONY: test-server test-integration
+
+test-server-sqlite:
+	go test -race ./...
+
+test-server-postgresql:
+	MAGNETAR_TEST_DATABASE_URL=postgres://postgres:12345678@localhost:5432/magnetar_dev?sslmode=disable
+	MAGNETAR_TEST_S3_ENDPOINT=http://localhost:9000 \
+	MAGNETAR_TEST_S3_BUCKET=magnetar-test \
+	MAGNETAR_TEST_S3_ACCESS_KEY=admin \
+	MAGNETAR_TEST_S3_SECRET_KEY=password123 \
+	go test -race ./...
+
+
+
+test-integration:
+	MAGNETAR_TEST_S3_ENDPOINT=http://localhost:9000 \
+	MAGNETAR_TEST_S3_BUCKET=magnetar-test \
+	MAGNETAR_TEST_S3_ACCESS_KEY=admin \
+	MAGNETAR_TEST_S3_SECRET_KEY=password123 \
+	go test -v -tags integration -race -count=1 ./tests/integration/...

@@ -341,16 +341,24 @@ func (r *IngestedVersionRepo) GetLatest(ctx context.Context, sourceID string, re
 
 	err := r.db.QueryRow(ctx, `
 		SELECT
-			id, source_id, relative_path, session_id,
-			observation_generation, content_sha256,
-			size_bytes, committed_at
-		FROM ingested_versions
-		WHERE source_id = $1 AND relative_path = $2
-		ORDER BY observation_generation DESC
+			iv.id, 
+			iv.source_id, 
+			s.agent_id,
+			iv.relative_path, 
+			iv.session_id,
+			iv.observation_generation, 
+			iv.content_sha256,
+			iv.size_bytes, 
+			iv.committed_at
+		FROM ingested_versions iv
+		JOIN sources s ON s.id = iv.source_id
+		WHERE iv.source_id = $1 AND iv.relative_path = $2
+		ORDER BY iv.observation_generation DESC
 		LIMIT 1
 	`, sourceID, relativePath).Scan(
 		&version.ID,
 		&version.SourceID,
+		&version.AgentID,
 		&version.RelativePath,
 		&version.SessionID,
 		&version.ObservationGeneration,

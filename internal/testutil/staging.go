@@ -20,8 +20,10 @@ type Staging struct {
 func NewStaging(t testing.TB) *Staging {
 	t.Helper()
 
+	root := filepath.Join(t.TempDir(), "magnetar")
+
 	s := &Staging{
-		Root: t.TempDir(),
+		Root: root,
 	}
 
 	s.open(t)
@@ -72,11 +74,12 @@ func (s *Staging) open(t testing.TB) {
 	s.FS = fs
 }
 
+
 // Decorator wraps the real staging filesystem in a StagingDecorator for
 // per-method error injection.
 func (s *Staging) Decorator() *StagingDecorator {
 	return &StagingDecorator{
-		RecoveryStorage: s.FS,
+		Storage: s.FS,
 	}
 }
 
@@ -110,7 +113,7 @@ func (s *Staging) ReadRawFile(t testing.TB, sessionID string) []byte {
 // StagingDecorator wraps a staging.RecoveryStorage (which also satisfies
 // staging.Storage) and allows overriding individual methods to inject failures.
 type StagingDecorator struct {
-	staging.RecoveryStorage
+	staging.Storage
 
 	CreateFn    func(sessionID string) (staging.File, error)
 	OpenFn      func(sessionID string) (staging.File, error)
@@ -124,42 +127,42 @@ func (d *StagingDecorator) Create(sessionID string) (staging.File, error) {
 	if d.CreateFn != nil {
 		return d.CreateFn(sessionID)
 	}
-	return d.RecoveryStorage.Create(sessionID)
+	return d.Storage.Create(sessionID)
 }
 
 func (d *StagingDecorator) Open(sessionID string) (staging.File, error) {
 	if d.OpenFn != nil {
 		return d.OpenFn(sessionID)
 	}
-	return d.RecoveryStorage.Open(sessionID)
+	return d.Storage.Open(sessionID)
 }
 
 func (d *StagingDecorator) Remove(sessionID string) error {
 	if d.RemoveFn != nil {
 		return d.RemoveFn(sessionID)
 	}
-	return d.RecoveryStorage.Remove(sessionID)
+	return d.Storage.Remove(sessionID)
 }
 
 func (d *StagingDecorator) Close() error {
 	if d.CloseFn != nil {
 		return d.CloseFn()
 	}
-	return d.RecoveryStorage.Close()
+	return d.Storage.Close()
 }
 
 func (d *StagingDecorator) TotalSize() (int64, error) {
 	if d.TotalSizeFn != nil {
 		return d.TotalSizeFn()
 	}
-	return d.RecoveryStorage.TotalSize()
+	return d.Storage.TotalSize()
 }
 
 func (d *StagingDecorator) List() ([]staging.Entry, error) {
 	if d.ListFn != nil {
 		return d.ListFn()
 	}
-	return d.RecoveryStorage.List()
+	return d.Storage.List()
 }
 
 // StagingFileDecorator wraps a real staging.File and allows overriding
@@ -220,6 +223,6 @@ func (f *StagingFileDecorator) Close() error {
 
 var (
 	_ staging.Storage         = (*StagingDecorator)(nil)
-	_ staging.RecoveryStorage = (*StagingDecorator)(nil)
+	_ staging.Storage = (*StagingDecorator)(nil)
 	_ staging.File            = (*StagingFileDecorator)(nil)
 )

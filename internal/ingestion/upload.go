@@ -175,7 +175,7 @@ type RecoverableUpload struct {
 
 type IngestedVersion struct {
 	ID                    string
-	SessionID             string
+	SessionID             *string //Ingested Version must not have session_id becuase of deduplicated files
 	SourceID              string
 	AgentID               string
 	RelativePath          string

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"sync"
-	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/background/cleanup"
@@ -23,6 +22,15 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
 )
+
+// Options are optional knobs, mainly for tests.
+type Options struct {
+	// Listener, when set, is used instead of listening on config.GRPC.Address.
+	// Tests pass a listener bound to 127.0.0.1:0 and read its address.
+	Listener net.Listener
+
+	Tuning Tuning
+}
 
 type Server struct {
 	config config.Config
@@ -51,14 +59,56 @@ type Server struct {
 	// httpServer *httpTransport.Server
 
 	cleanup    *cleanup.Worker
-	reconciler *reconciliation.Runner // promotion *promotion.Service
+	reconciler *reconciliation.Runner
 }
 
-func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *Server, retErr error) {
+// NewServer opens the configured database, object storage and staging
+// directory, then assembles the server. It is the production entry point.
+func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 
+	deps, err := OpenDependencies(ctx, cfg, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	srv, err := NewServerWithDependencies(ctx, cfg, logger, deps, Options{})
+	if err != nil {
+		if cerr := deps.close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("cleanup failed server initialization: %w", cerr))
+		}
+		return nil, err
+	}
+	return srv, nil
+}
+
+
+
+func NewServerWithDependencies(
+	ctx context.Context,
+	cfg config.Config,
+	logger *slog.Logger,
+	deps Dependencies,
+	opts Options,
+) (_ *Server, retErr error) {
+	if ctx == nil {
+		return nil, errors.New("server context is nil")
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if err := deps.Validate(); err != nil {
+		return nil, err
+	}
+	tuning := opts.Tuning.withDefaults()
+	repositories := deps.Repositories
+
+	// Only workers started inside this function need unwinding on failure.
 	var cleanupstack cleanupStack
 	defer func() {
 		if retErr == nil {
@@ -69,63 +119,48 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 		}
 	}()
 
-	// Initialize DB, migrations, and repositories for configured backend.
-	repositories, closeDB, err := factory.Open(ctx, cfg.Database, logger)
-	if err != nil {
-		return nil, fmt.Errorf("initialize repositories: %w", err)
-	}
-	cleanupstack.push("close database", closeDB)
-
-	// Initialize s3 Storage
-	storage, err := s3.InitializeStorage(ctx, s3.Config(cfg.Storage), logger)
-	if err != nil {
-		return nil, fmt.Errorf("initialize storage: %w", err)
-	}
-
-	// Staging file Storage
-	stagingStorage, err := staging.NewFilesystem(cfg.Staging.Directory)
-	if err != nil {
-		return nil, fmt.Errorf("staging quota storage: %w", err)
-	}
-	cleanupstack.push("close staging storage", stagingStorage.Close)
-
-	// Upload recovery for resolving inconsistency btw staging file and postgres offset of the files
-	recovery := uploadrecovery.NewUploadRecovery(
-		repositories.UploadSessions,
-		stagingStorage,
-	)
-
+	// Upload recovery for resolving inconsistency btw staging file and db offset of the files
+	recovery := uploadrecovery.NewUploadRecovery(repositories.UploadSessions, deps.Staging)
 	recoveryResult, err := recovery.Recover(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("recover upload staging: %w", err)
 	}
 
-	cleanup, err := cleanup.New(
+	logger.Info(
+		"upload staging recovery completed",
+		"scanned_sessions", recoveryResult.ScannedSessions,
+		"recovered_sessions", recoveryResult.RecoveredSessions,
+		"reset_offsets", recoveryResult.ResetOffsets,
+		"truncated_files", recoveryResult.TruncatedFiles,
+		"removed_orphans", recoveryResult.RemovedOrphans,
+		"staging_bytes", recoveryResult.TotalStagingBytes,
+	)
+
+	cleanupWorker, err := cleanup.New(
 		repositories.UploadSessions,
-		stagingStorage,
+		deps.Staging,
 		logger,
 		cleanup.Config{
 			Interval:     cfg.Background.CleanupInterval.Value(),
-			StagingGrace: 30 * time.Minute,
-			BatchSize:    30,
+			StagingGrace: tuning.CleanupStagingGrace,
+			BatchSize:    tuning.CleanupBatchSize,
 		},
 	)
 
 	if err != nil {
-    return nil, fmt.Errorf("initialize staging cleanup worker: %w", err)
-}
+		return nil, fmt.Errorf("initialize staging cleanup worker: %w", err)
+	}
 
 	reconciliationService, err := reconciliation.New(
 		repositories.ContentObjects,
-		storage,
+		deps.ObjectStore,
 		reconciliation.NewLoggerReporter(logger),
 		reconciliation.Config{
-			BatchSize:     30,
-			VerifyContent: false,
-			OrphanGrace:   30 * time.Minute,
+			BatchSize:     tuning.ReconcileBatchSize,
+			VerifyContent: tuning.ReconcileVerifyContent,
+			OrphanGrace:   tuning.ReconcileOrphanGrace,
 		},
 	)
-
 
 	if err != nil {
 		return nil, fmt.Errorf("create reconciliation service: %w", err)
@@ -141,16 +176,6 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 	if err != nil {
 		return nil, fmt.Errorf("create reconciliation runner: %w", err)
 	}
-
-	logger.Info(
-		"upload staging recovery completed",
-		"scanned_sessions", recoveryResult.ScannedSessions,
-		"recovered_sessions", recoveryResult.RecoveredSessions,
-		"reset_offsets", recoveryResult.ResetOffsets,
-		"truncated_files", recoveryResult.TruncatedFiles,
-		"removed_orphans", recoveryResult.RemovedOrphans,
-		"staging_bytes", recoveryResult.TotalStagingBytes,
-	)
 
 	//===================================================================
 	// INGESTION ORCHESTRATION
@@ -185,8 +210,8 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 		ctx,
 		repositories.Versions,
 		repositories.UploadSessions,
-		stagingStorage,
-		storage,
+		deps.Staging,
+		deps.ObjectStore,
 		cfg.Ingestion.PromotionWorkers,
 		cfg.Ingestion.PromotionQueueSize,
 		uploadcommit.SchedulerConfig{
@@ -210,7 +235,7 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 		repositories.UploadSessions,
 		ingestionBackpressure,
 		cfg.Ingestion.UploadSessionTTL.Value(),
-		stagingStorage,
+		deps.Staging,
 		stagingQuota,
 		cfg.Ingestion.MaxChunkBytes,
 		cfg.Ingestion.MaxConcurrentFinalizations,
@@ -235,20 +260,24 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (_ *
 	srv := &Server{
 		config:         cfg,
 		logger:         logger,
-		closeDB:        closeDB,
-		storage:        storage,
-		stagingStorage: stagingStorage,
+		closeDB:        deps.CloseDB,
+		storage:        deps.ObjectStore,
+		stagingStorage: deps.Staging,
 		repositories:   repositories,
 		grpcServer:     grpcServer,
 		ingestion:      ingestionService,
 		committer:      committer,
 		runDone:        make(chan struct{}),
 		shutdownDone:   make(chan struct{}),
-		cleanup:        cleanup,
+		cleanup:        cleanupWorker,
 		reconciler:     reconciler,
+		listenFn:       net.Listen,
 	}
 
-	srv.listenFn = net.Listen
+	if opts.Listener != nil {
+		listener := opts.Listener
+		srv.listenFn = func(string, string) (net.Listener, error) { return listener, nil }
+	}
 
 	cleanupstack.release()
 	return srv, nil

@@ -217,4 +217,7 @@ func seedSource(
 	return created
 }
 
+func (p *SQLite) DbType() string {return "sqlite"}
+
+
 var _ TestDB = (*SQLite)(nil)

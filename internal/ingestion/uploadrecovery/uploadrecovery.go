@@ -31,11 +31,11 @@ type UploadRecoveryResult struct {
 
 type UploadRecovery struct {
 	repo    UploadRecoveryRepository
-	staging staging.RecoveryStorage
+	staging staging.Storage
 	now     func() time.Time
 }
 
-func NewUploadRecovery(repo UploadRecoveryRepository, storage staging.RecoveryStorage,
+func NewUploadRecovery(repo UploadRecoveryRepository, storage staging.Storage,
 ) *UploadRecovery {
 	return &UploadRecovery{
 		repo:    repo,

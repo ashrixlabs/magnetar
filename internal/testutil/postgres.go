@@ -250,4 +250,6 @@ func (p *Postgres) cleanupSeeded(t testing.TB) {
 	}
 }
 
+func (p *Postgres) DbType() string {return "postgres"}
+
 var _ TestDB = (*Postgres)(nil)
