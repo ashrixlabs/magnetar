@@ -41,8 +41,8 @@ func OpenSQLite(ctx context.Context, cfg SQLiteConfig) (*sql.DB, error) {
 
 	// Single open connection avoids SQLITE_BUSY across pooled connections and
 	// preserves in-memory database state across calls.
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
+	db.SetMaxOpenConns(5)
+	db.SetMaxIdleConns(5)
 
 	pingCtx, cancel := context.WithTimeout(ctx, cfg.PingTimeout)
 	defer cancel()

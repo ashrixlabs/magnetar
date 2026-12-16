@@ -47,3 +47,5 @@ test-integration:
 	MAGNETAR_TEST_S3_ACCESS_KEY=admin \
 	MAGNETAR_TEST_S3_SECRET_KEY=password123 \
 	go test -tags integration -race -count=1 ./tests/integration/...
+
+

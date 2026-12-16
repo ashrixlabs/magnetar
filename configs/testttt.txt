@@ -1,0 +1,865 @@
+// Harness struct: add
+	srvOpts server.Options
+
+// Options
+type HarnessOption func(*config.Config, *server.Options)
+
+// WithCleanup makes the staging cleanup worker run every `interval` and treat
+// terminal sessions as eligible after `grace` (must be non-zero).
+func WithCleanup(interval, grace time.Duration) HarnessOption {
+	return func(c *config.Config, o *server.Options) {
+		c.Background.CleanupInterval = config.Duration(interval)
+		o.Tuning.CleanupStagingGrace = grace
+	}
+}
+
+// NewHarness: signature becomes NewHarness(t *testing.T, opts ...HarnessOption).
+// After building cfg, replace the old option loop with:
+	var sopts server.Options
+	for _, opt := range opts {
+		opt(&cfg, &sopts)
+	}
+// and set srvOpts: sopts in the Harness literal.
+
+
+
+
+
+package integration
+
+import (
+	"bytes"
+	"context"
+	crand "crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/ashrixlabs/magnetar/internal/storage/staging"
+	pb "github.com/ashrixlabs/magnetar/proto/gen"
+)
+
+// ---------- helpers ----------
+
+func newSessionID(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 16)
+	if _, err := crand.Read(b); err != nil {
+		t.Fatalf("random id: %v", err)
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// InstallS3Switch lets a test take object storage up and down. Flip the
+// returned flag; never reassign the hook while the scheduler is running.
+func (h *Harness) InstallS3Switch() *atomic.Bool {
+	var down atomic.Bool
+	h.ObjectsDec.VerifyFn = func(ctx context.Context, key string, sha []byte, size int64) (bool, error) {
+		if down.Load() {
+			return false, errS3Down
+		}
+		return h.Objects.Verify(ctx, key, sha, size)
+	}
+	return &down
+}
+
+func (h *Harness) CommitFile(t *testing.T, ctx context.Context, f TestFile) string {
+	t.Helper()
+	h.CleanupObject(t, f)
+	sid := h.UploadAll(t, ctx, f)
+	h.FinishAndVerify(t, ctx, sid, f, 1)
+	return sid
+}
+
+// StagingDigest returns "absent" or "<size> bytes sha=<prefix>".
+func (h *Harness) StagingDigest(t *testing.T, sid string) string {
+	t.Helper()
+	f, err := h.Staging.FS.Open(sid)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, staging.ErrStagingFileMissing) {
+		return "absent"
+	}
+	if err != nil {
+		t.Fatalf("open staging file %s: %v", sid, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatalf("stat staging file %s: %v", sid, err)
+	}
+	sum := sha256.New()
+	if _, err := io.Copy(sum, io.NewSectionReader(f, 0, info.Size())); err != nil {
+		t.Fatalf("hash staging file %s: %v", sid, err)
+	}
+	return fmt.Sprintf("%d bytes sha=%x", info.Size(), sum.Sum(nil)[:6])
+}
+
+func (h *Harness) TruncateStaging(t *testing.T, sid string, n int64) {
+	t.Helper()
+	f, err := h.Staging.FS.Open(sid)
+	if err != nil {
+		t.Fatalf("open staging file: %v", err)
+	}
+	if err := f.Truncate(n); err != nil {
+		t.Fatalf("truncate staging file: %v", err)
+	}
+	_ = f.Sync()
+	_ = f.Close()
+}
+
+// CreateOrphan writes a staging file that no database session refers to.
+func (h *Harness) CreateOrphan(t *testing.T, size int) string {
+	t.Helper()
+	id := newSessionID(t)
+	f, err := h.Staging.FS.Create(id)
+	if err != nil {
+		t.Fatalf("create orphan staging file: %v", err)
+	}
+	if size > 0 {
+		if _, err := f.WriteAt(bytes.Repeat([]byte{0xAB}, size), 0); err != nil {
+			t.Fatalf("write orphan: %v", err)
+		}
+	}
+	_ = f.Sync()
+	_ = f.Close()
+	return id
+}
+
+// AssertNotServing proves a valid RPC is not answered (startup must not
+// accept traffic after a failed recovery).
+func (h *Harness) AssertNotServing(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(h.Ctx(t), 1500*time.Millisecond)
+	defer cancel()
+	probe := NewRandomFile(t, "docs/probe.bin", 10)
+	if _, err := h.Client.OpenOrResumeUpload(ctx, openReq(h, probe, 1)); err == nil {
+		t.Fatal("server answered an RPC after failed startup recovery")
+	}
+}
+
+func (h *Harness) CleanupCandidates(t *testing.T, ctx context.Context) map[string]bool {
+	t.Helper()
+	got, err := h.DecoratedRepos.UploadSessions.ListStagingCleanupCandidates(
+		ctx, time.Now().Add(time.Hour), "", 100)
+	if err != nil {
+		t.Fatalf("list cleanup candidates: %v", err)
+	}
+	ids := map[string]bool{}
+	for _, c := range got {
+		ids[c.ID] = true
+	}
+	return ids
+}
+
+// stateSnapshot is the persisted state recovery must converge on.
+type stateSnapshot struct {
+	Sessions map[string]string // session id -> "STATE offset=N"
+	Versions map[string]string // path -> latest version + content object
+	Files    map[string]string // every staging file on disk -> digest
+}
+
+func (h *Harness) Snapshot(t *testing.T, ctx context.Context, sids []string, files []TestFile) stateSnapshot {
+	t.Helper()
+	s := stateSnapshot{Sessions: map[string]string{}, Versions: map[string]string{}, Files: map[string]string{}}
+	for _, sid := range sids {
+		sess := h.Session(t, sid)
+		s.Sessions[sid] = fmt.Sprintf("%s offset=%d", sess.State, sess.DurableOffset)
+	}
+	for _, f := range files {
+		v, err := h.DecoratedRepos.Versions.GetLatest(ctx, h.SourceID, f.Path)
+		if errors.Is(err, repository.ErrNotFound) {
+			s.Versions[f.Path] = "none"
+			continue
+		}
+		if err != nil {
+			t.Fatalf("latest version of %s: %v", f.Path, err)
+		}
+		c, err := h.DecoratedRepos.ContentObjects.GetBySHA256(ctx, v.ContentSHA256)
+		if err != nil {
+			t.Fatalf("content object for %s: %v", f.Path, err)
+		}
+		s.Versions[f.Path] = fmt.Sprintf("%s gen=%d sha=%x key=%s",
+			v.ID, v.ObservationGeneration, v.ContentSHA256[:4], c.ObjectKey)
+	}
+	entries, err := h.Staging.FS.List()
+	if err != nil {
+		t.Fatalf("list staging: %v", err)
+	}
+	for _, e := range entries {
+		s.Files[e.SessionID] = h.StagingDigest(t, e.SessionID)
+	}
+	return s
+}
+
+func requireSameSnapshot(t *testing.T, what string, got, want stateSnapshot, includeFiles bool) {
+	t.Helper()
+	if !includeFiles {
+		got.Files, want.Files = nil, nil
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s\n got  %+v\n want %+v", what, got, want)
+	}
+}
+
+// uploading is an UPLOADING session plus the offset recovery must reach.
+type uploading struct {
+	file       TestFile
+	sid        string
+	wantOffset int64
+}
+
+// BuildUploadingIncident leaves five UPLOADING sessions in five different
+// durable states, as a crash could.
+func (h *Harness) BuildUploadingIncident(t *testing.T, ctx context.Context) []*uploading {
+	t.Helper()
+	mk := func(name string) *uploading {
+		return &uploading{file: NewRandomFile(t, "docs/"+name+".bin", 100_003)}
+	}
+	clean, tail, short, missing, fresh := mk("clean"), mk("tail"), mk("short"), mk("missing"), mk("fresh")
+
+	// clean: file size == durable offset.
+	clean.sid = h.OpenUpload(t, ctx, clean.file, 1).GetSessionId()
+	h.UploadRange(t, ctx, clean.sid, clean.file, 0, 2*lcChunk)
+	clean.wantOffset = 2 * lcChunk
+
+	// short: file shorter than the durable offset -> reset to 0.
+	short.sid = h.OpenUpload(t, ctx, short.file, 1).GetSessionId()
+	h.UploadRange(t, ctx, short.sid, short.file, 0, 3*lcChunk)
+	h.TruncateStaging(t, short.sid, 20_000)
+
+	// missing: durable bytes claimed, file gone -> reset to 0.
+	missing.sid = h.OpenUpload(t, ctx, missing.file, 1).GetSessionId()
+	h.UploadRange(t, ctx, missing.sid, missing.file, 0, 3*lcChunk)
+	if err := h.Staging.FS.Remove(missing.sid); err != nil {
+		t.Fatalf("remove staging file: %v", err)
+	}
+
+	// fresh: opened, no bytes, no file.
+	fresh.sid = h.OpenUpload(t, ctx, fresh.file, 1).GetSessionId()
+
+	// tail: bytes on disk beyond the durable offset -> truncate.
+	tail.sid = h.OpenUpload(t, ctx, tail.file, 1).GetSessionId()
+	h.UploadRange(t, ctx, tail.sid, tail.file, 0, 2*lcChunk)
+	h.FailNextOffsetCommit()
+	if _, err := h.SendChunk(ctx, tail.sid, tail.file, 2*lcChunk, 3*lcChunk); err == nil {
+		t.Fatal("chunk acknowledged although the offset commit failed")
+	}
+	tail.wantOffset = 2 * lcChunk
+
+	return []*uploading{clean, tail, short, missing, fresh}
+}
+
+// AssertConverged: every session is UPLOADING at its expected offset, and the
+// database and the bytes on disk agree.
+func (h *Harness) AssertConverged(t *testing.T, set []*uploading) {
+	t.Helper()
+	for _, u := range set {
+		s := h.Session(t, u.sid)
+		if s.State != ingestion.UploadStateUploading || s.DurableOffset != u.wantOffset {
+			t.Fatalf("%s: state %s offset %d, want UPLOADING offset %d", u.file.Path, s.State, s.DurableOffset, u.wantOffset)
+		}
+		if size := h.StagingSizeOrZero(t, u.sid); size != s.DurableOffset {
+			t.Fatalf("%s: staging size %d != database offset %d", u.file.Path, size, s.DurableOffset)
+		}
+		if u.wantOffset > 0 {
+			h.StagingPrefixEquals(t, u.sid, u.file, int(u.wantOffset))
+		}
+	}
+}
+
+// CompleteAll resumes every session from the server's offset and commits it.
+func (h *Harness) CompleteAll(t *testing.T, ctx context.Context, set []*uploading) {
+	t.Helper()
+	for _, u := range set {
+		resp := h.OpenUpload(t, ctx, u.file, 1)
+		if resp.GetDisposition() != pb.OpenOrResumeUploadResponse_RESUMED_SESSION ||
+			resp.GetSessionId() != u.sid || int64(resp.GetDurableOffset()) != u.wantOffset {
+			t.Fatalf("%s: resume = %v %s offset %d, want RESUMED_SESSION %s offset %d", u.file.Path,
+				resp.GetDisposition(), resp.GetSessionId(), resp.GetDurableOffset(), u.sid, u.wantOffset)
+		}
+		h.CleanupObject(t, u.file)
+		h.UploadRange(t, ctx, u.sid, u.file, int(resp.GetDurableOffset()), len(u.file.Data))
+		h.FinishAndVerify(t, ctx, u.sid, u.file, 1)
+	}
+}
+
+// ---------- IT-22 ----------
+
+func TestRestartRecoversIncompleteUploadingSessions(t *testing.T) {
+	h := NewHarness(t)
+	ctx := h.Ctx(t)
+	step := stepper(t)
+	var set []*uploading
+
+	step("build_five_different_incomplete_sessions", func(t *testing.T) {
+		set = h.BuildUploadingIncident(t, ctx)
+	})
+	step("recovery_converges_each_session_to_its_durable_state", func(t *testing.T) {
+		h.Restart(t)
+		h.AssertConverged(t, set)
+	})
+	step("every_session_resumes_and_commits_byte_exact", func(t *testing.T) {
+		h.CompleteAll(t, ctx, set)
+	})
+}
+
+// ---------- IT-23 ----------
+
+func TestRestartKeepsStagedSessionsAvailableForPromotion(t *testing.T) {
+	h := NewHarness(t)
+	ctx := h.Ctx(t)
+	step := stepper(t)
+	down := h.InstallS3Switch()
+	down.Store(true)
+
+	files := []TestFile{
+		NewRandomFile(t, "docs/staged-1.bin", 50_003),
+		NewRandomFile(t, "docs/staged-2.bin", 60_011),
+		NewRandomFile(t, "docs/staged-3.bin", 70_001),
+	}
+	sids := make([]string, len(files))
+	digests := make([]string, len(files))
+
+	step("stage_sessions_while_s3_is_down", func(t *testing.T) {
+		for i, f := range files {
+			h.CleanupObject(t, f)
+			sids[i] = h.UploadAll(t, ctx, f)
+			if err := h.Finalize(ctx, sids[i]); err == nil {
+				t.Fatalf("%s: finalize succeeded while S3 was down", f.Path)
+			}
+			h.AssertStaged(t, sids[i], "")
+			digests[i] = h.StagingDigest(t, sids[i])
+		}
+	})
+
+	step("restart_preserves_staged_state_and_bytes", func(t *testing.T) {
+		down.Store(false)
+		h.Restart(t)
+		for i := range files {
+			switch st := h.Session(t, sids[i]).State; st {
+			case ingestion.UploadStateStaged:
+				if got := h.StagingDigest(t, sids[i]); got != digests[i] {
+					t.Fatalf("%s: staging file changed by recovery: %s -> %s", files[i].Path, digests[i], got)
+				}
+			case ingestion.UploadStateCommitted:
+				// The scheduler may already have won the race; that is fine.
+			default:
+				t.Fatalf("%s: state after restart = %s, want STAGED or COMMITTED", files[i].Path, st)
+			}
+		}
+	})
+
+	step("promotion_completes_without_the_agent", func(t *testing.T) {
+		for i, f := range files {
+			Eventually(t, 40*time.Second, f.Path+" to reach COMMITTED", func() bool {
+				return h.Session(t, sids[i]).State == ingestion.UploadStateCommitted
+			})
+			h.VerifyCommitted(t, ctx, sids[i], f, 1)
+		}
+	})
+}
+
+// ---------- IT-24 ----------
+
+func TestRestartLeavesCommittedRecordsUnchanged(t *testing.T) {
+	h := NewHarness(t)
+	ctx := h.Ctx(t)
+	step := stepper(t)
+	a := NewRandomFile(t, "docs/c-a.bin", 80_021)
+	b := NewRandomFile(t, "docs/c-b.bin", 60_013)
+	bCopy := TestFile{Path: "docs/c-b-copy.bin", Data: b.Data, SHA: b.SHA}
+	var sidA, sidB string
+	var before stateSnapshot
+
+	step("build_committed_history", func(t *testing.T) {
+		sidA = h.CommitFile(t, ctx, a)
+		sidB = h.CommitFile(t, ctx, b)
+		if d := h.OpenUpload(t, ctx, a, 2).GetDisposition(); d != pb.OpenOrResumeUploadResponse_COMMITTED_DEDUPLICATED {
+			t.Fatalf("a gen 2 = %v, want COMMITTED_DEDUPLICATED", d)
+		}
+		if d := h.OpenUpload(t, ctx, bCopy, 1).GetDisposition(); d != pb.OpenOrResumeUploadResponse_COMMITTED_DEDUPLICATED {
+			t.Fatalf("copy = %v, want COMMITTED_DEDUPLICATED", d)
+		}
+		before = h.Snapshot(t, ctx, []string{sidA, sidB}, []TestFile{a, b, bCopy})
+	})
+
+	step("restart_changes_no_committed_record", func(t *testing.T) {
+		h.Restart(t)
+		after := h.Snapshot(t, ctx, []string{sidA, sidB}, []TestFile{a, b, bCopy})
+		// Staging files are compared separately: see the terminal-session note.
+		requireSameSnapshot(t, "committed records changed by restart", after, before, false)
+		for _, f := range []TestFile{a, b} {
+			if !h.ObjectPresent(t, ctx, f) {
+				t.Fatalf("%s: object missing after restart", f.Path)
+			}
+		}
+		t.Logf("staging files of committed sessions after restart: A=%s B=%s",
+			h.StagingDigest(t, sidA), h.StagingDigest(t, sidB))
+	})
+
+	step("committed_work_is_still_idempotent_and_readable", func(t *testing.T) {
+		if err := h.Finalize(ctx, sidB); err != nil {
+			t.Fatalf("finalize after restart: %v", err)
+		}
+		if d := h.OpenUpload(t, ctx, b, 1).GetDisposition(); d != pb.OpenOrResumeUploadResponse_ALREADY_COMMITTED {
+			t.Fatalf("resubmit = %v, want ALREADY_COMMITTED", d)
+		}
+		h.VerifyCommitted(t, ctx, sidA, a, 2)
+		h.VerifyCommitted(t, ctx, sidB, b, 1)
+	})
+}
+
+// ---------- IT-25 ----------
+
+func TestRestartRemovesOrphanStagingFiles(t *testing.T) {
+	h := NewHarness(t)
+	ctx := h.Ctx(t)
+	step := stepper(t)
+	down := h.InstallS3Switch()
+
+	committed := NewRandomFile(t, "docs/o-committed.bin", 50_003)
+	stagedF := NewRandomFile(t, "docs/o-staged.bin", 50_003)
+	activeF := NewRandomFile(t, "docs/o-active.bin", 100_003)
+	h.CleanupObject(t, stagedF)
+	h.CleanupObject(t, activeF)
+	var committedSID, stagedSID, activeSID, notes string
+	var orphans []string
+	protected := map[string]string{}
+
+	step("build_orphans_and_protected_files", func(t *testing.T) {
+		committedSID = h.CommitFile(t, ctx, committed)
+
+		down.Store(true) // keep the staged session STAGED across the restart
+		stagedSID = h.UploadAll(t, ctx, stagedF)
+		if err := h.Finalize(ctx, stagedSID); err == nil {
+			t.Fatal("finalize succeeded while S3 was down")
+		}
+		h.AssertStaged(t, stagedSID, "")
+
+		activeSID = h.OpenUpload(t, ctx, activeF, 1).GetSessionId()
+		h.UploadRange(t, ctx, activeSID, activeF, 0, 2*lcChunk)
+
+		orphans = []string{h.CreateOrphan(t, 5000), h.CreateOrphan(t, 0)}
+		notes = filepath.Join(h.Staging.Root, "operator-notes.txt")
+		if err := os.WriteFile(notes, []byte("not a staging file"), 0o600); err != nil {
+			t.Fatalf("write unrelated file: %v", err)
+		}
+		protected[stagedSID] = h.StagingDigest(t, stagedSID)
+		protected[activeSID] = h.StagingDigest(t, activeSID)
+	})
+
+	step("restart", func(t *testing.T) { h.Restart(t) })
+
+	step("orphan_files_are_removed", func(t *testing.T) {
+		for _, id := range orphans {
+			if got := h.StagingDigest(t, id); got != "absent" {
+				t.Fatalf("orphan %s survived recovery: %s", id, got)
+			}
+		}
+	})
+
+	step("files_of_live_sessions_and_unrelated_files_are_untouched", func(t *testing.T) {
+		for sid, want := range protected {
+			if got := h.StagingDigest(t, sid); got != want {
+				t.Fatalf("session %s staging file changed: %s -> %s", sid, want, got)
+			}
+		}
+		if got := h.Session(t, activeSID); got.State != ingestion.UploadStateUploading || got.DurableOffset != 2*lcChunk {
+			t.Fatalf("active session = %s offset %d, want UPLOADING %d", got.State, got.DurableOffset, 2*lcChunk)
+		}
+		if body, err := os.ReadFile(notes); err != nil || string(body) != "not a staging file" {
+			t.Fatalf("unrelated file in staging directory was disturbed: %q, %v", body, err)
+		}
+	})
+
+	step("terminal_session_file_follows_recovery_policy", func(t *testing.T) {
+		// Recovery only keeps files of UPLOADING/STAGED sessions. Logged, not
+		// asserted: see the note about terminal sessions.
+		t.Logf("committed session %s staging file after restart: %s", committedSID, h.StagingDigest(t, committedSID))
+	})
+
+	step("surviving_sessions_complete", func(t *testing.T) {
+		down.Store(false)
+		h.UploadRange(t, ctx, activeSID, activeF, 2*lcChunk, len(activeF.Data))
+		h.FinishAndVerify(t, ctx, activeSID, activeF, 1)
+		Eventually(t, 40*time.Second, "staged session to reach COMMITTED", func() bool {
+			return h.Session(t, stagedSID).State == ingestion.UploadStateCommitted
+		})
+		h.VerifyCommitted(t, ctx, stagedSID, stagedF, 1)
+	})
+}
+
+// ---------- IT-26 ----------
+
+func TestRecoveryIsIdempotent(t *testing.T) {
+	h := NewHarness(t)
+	ctx := h.Ctx(t)
+	step := stepper(t)
+	down := h.InstallS3Switch()
+
+	committed := NewRandomFile(t, "docs/i-committed.bin", 50_003)
+	stagedF := NewRandomFile(t, "docs/i-staged.bin", 50_003)
+	h.CleanupObject(t, stagedF)
+	var set []*uploading
+	var stagedSID string
+	var sids []string
+	var files []TestFile
+	var first stateSnapshot
+
+	step("build_worst_case_incident_state", func(t *testing.T) {
+		committedSID := h.CommitFile(t, ctx, committed)
+
+		set = h.BuildUploadingIncident(t, ctx)
+
+		down.Store(true) // the staged session stays STAGED through every restart
+		stagedSID = h.UploadAll(t, ctx, stagedF)
+		if err := h.Finalize(ctx, stagedSID); err == nil {
+			t.Fatal("finalize succeeded while S3 was down")
+		}
+		h.AssertStaged(t, stagedSID, "")
+
+		h.CreateOrphan(t, 5000)
+		h.CreateOrphan(t, 0)
+
+		sids = []string{committedSID, stagedSID}
+		files = []TestFile{committed, stagedF}
+		for _, u := range set {
+			sids = append(sids, u.sid)
+			files = append(files, u.file)
+		}
+	})
+
+	step("first_recovery_does_real_work", func(t *testing.T) {
+		pre := h.Snapshot(t, ctx, sids, files)
+		h.Restart(t)
+		first = h.Snapshot(t, ctx, sids, files)
+		if reflect.DeepEqual(pre, first) {
+			t.Fatal("first recovery changed nothing: the scenario is vacuous")
+		}
+		h.AssertConverged(t, set)
+	})
+
+	step("second_and_third_recovery_change_nothing", func(t *testing.T) {
+		for i := 2; i <= 3; i++ {
+			h.Restart(t)
+			requireSameSnapshot(t, fmt.Sprintf("recovery #%d altered already-converged state", i),
+				h.Snapshot(t, ctx, sids, files), first, true)
+		}
+	})
+
+	step("repeatedly_recovered_state_is_fully_usable", func(t *testing.T) {
+		down.Store(false)
+		h.CompleteAll(t, ctx, set)
+		Eventually(t, 40*time.Second, "staged session to reach COMMITTED", func() bool {
+			return h.Session(t, stagedSID).State == ingestion.UploadStateCommitted
+		})
+		h.VerifyCommitted(t, ctx, stagedSID, stagedF, 1)
+	})
+}
+
+// ---------- IT-27 ----------
+
+func TestRecoveryFilesystemErrorsFailStartupSafely(t *testing.T) {
+	h := NewHarness(t)
+	ctx := h.Ctx(t)
+	step := stepper(t)
+	file := NewRandomFile(t, "docs/fs-errors.bin", 100_003)
+	var sid, orphan string
+	var lis net.Listener
+
+	step("build_state_recovery_would_modify_then_stop_server", func(t *testing.T) {
+		sid = h.OpenUpload(t, ctx, file, 1).GetSessionId()
+		h.UploadRange(t, ctx, sid, file, 0, 2*lcChunk)
+		h.FailNextOffsetCommit()
+		if _, err := h.SendChunk(ctx, sid, file, 2*lcChunk, 3*lcChunk); err == nil {
+			t.Fatal("chunk acknowledged although the offset commit failed")
+		}
+		orphan = h.CreateOrphan(t, 5000)
+		lis = h.StopAndReopen(t)
+	})
+
+	for _, c := range []struct {
+		name      string
+		fault     func(*Harness)
+		untouched bool // recovery must fail before changing anything
+	}{
+		{"listing_staging_files_fails", func(h *Harness) {
+			h.StagingDec.ListFn = func() ([]staging.Entry, error) { return nil, errInjected }
+		}, true},
+		{"opening_a_staging_file_fails", func(h *Harness) {
+			h.StagingDec.OpenFn = func(string) (staging.File, error) { return nil, errInjected }
+		}, true},
+		{"removing_an_orphan_fails", func(h *Harness) {
+			h.StagingDec.RemoveFn = func(string) error { return errInjected }
+		}, false},
+		{"measuring_staging_usage_fails", func(h *Harness) {
+			h.StagingDec.TotalSizeFn = func() (int64, error) { return 0, errInjected }
+		}, false},
+	} {
+		step(c.name, func(t *testing.T) {
+			err := h.TryStart(t, lis, c.fault)
+			if !errors.Is(err, errInjected) {
+				t.Fatalf("startup error = %v, want it to wrap the injected filesystem error", err)
+			}
+			h.AssertNotServing(t)
+			if c.untouched {
+				if got := h.Session(t, sid).DurableOffset; got != 2*lcChunk {
+					t.Fatalf("database offset = %d, want unchanged %d", got, 2*lcChunk)
+				}
+				if got := h.StagingSizeOrZero(t, sid); got != 3*lcChunk {
+					t.Fatalf("staging size = %d: recovery modified state before failing", got)
+				}
+			}
+			if c.name == "removing_an_orphan_fa
+
+
+
+
+
+
+
+// ---------- IT-27 ----------
+
+func TestRecoveryFilesystemErrorsFailStartupSafely(t *testing.T) {
+	h := NewHarness(t)
+	ctx := h.Ctx(t)
+	step := stepper(t)
+	file := NewRandomFile(t, "docs/fs-errors.bin", 100_003)
+	var sid, orphan string
+	var lis net.Listener
+
+	step("build_state_recovery_would_modify_then_stop_server", func(t *testing.T) {
+		sid = h.OpenUpload(t, ctx, file, 1).GetSessionId()
+		h.UploadRange(t, ctx, sid, file, 0, 2*lcChunk)
+		h.FailNextOffsetCommit()
+		if _, err := h.SendChunk(ctx, sid, file, 2*lcChunk, 3*lcChunk); err == nil {
+			t.Fatal("chunk acknowledged although the offset commit failed")
+		}
+		orphan = h.CreateOrphan(t, 5000)
+		lis = h.StopAndReopen(t)
+	})
+
+	for _, c := range []struct {
+		name      string
+		fault     func(*Harness)
+		untouched bool // recovery must fail before changing anything
+	}{
+		{"listing_staging_files_fails", func(h *Harness) {
+			h.StagingDec.ListFn = func() ([]staging.Entry, error) { return nil, errInjected }
+		}, true},
+		{"opening_a_staging_file_fails", func(h *Harness) {
+			h.StagingDec.OpenFn = func(string) (staging.File, error) { return nil, errInjected }
+		}, true},
+		{"removing_an_orphan_fails", func(h *Harness) {
+			h.StagingDec.RemoveFn = func(string) error { return errInjected }
+		}, false},
+		{"measuring_staging_usage_fails", func(h *Harness) {
+			h.StagingDec.TotalSizeFn = func() (int64, error) { return 0, errInjected }
+		}, false},
+	} {
+		step(c.name, func(t *testing.T) {
+			err := h.TryStart(t, lis, c.fault)
+			if !errors.Is(err, errInjected) {
+				t.Fatalf("startup error = %v, want it to wrap the injected filesystem error", err)
+			}
+			h.AssertNotServing(t)
+			if c.untouched {
+				if got := h.Session(t, sid).DurableOffset; got != 2*lcChunk {
+					t.Fatalf("database offset = %d, want unchanged %d", got, 2*lcChunk)
+				}
+				if got := h.StagingSizeOrZero(t, sid); got != 3*lcChunk {
+					t.Fatalf("staging size = %d: recovery modified state before failing", got)
+				}
+			}
+			if c.name == "removing_an_orphan_fails" && h.StagingDigest(t, orphan) == "absent" {
+				t.Fatal("orphan reported removed despite the injected failure")
+			}
+		})
+	}
+
+	step("healthy_start_converges_and_upload_completes", func(t *testing.T) {
+		h.startServer(t, lis)
+		if got := h.Session(t, sid).DurableOffset; got != 2*lcChunk {
+			t.Fatalf("database offset = %d, want %d", got, 2*lcChunk)
+		}
+		if got := h.StagingSizeOrZero(t, sid); got != 2*lcChunk {
+			t.Fatalf("staging size = %d, want %d (tail truncated)", got, 2*lcChunk)
+		}
+		if h.StagingDigest(t, orphan) != "absent" {
+			t.Fatal("orphan still present after a healthy recovery")
+		}
+		h.CleanupObject(t, file)
+		resp := h.OpenUpload(t, ctx, file, 1)
+		h.UploadRange(t, ctx, sid, file, int(resp.GetDurableOffset()), len(file.Data))
+		h.FinishAndVerify(t, ctx, sid, file, 1)
+	})
+}
+
+// ---------- IT-28 ----------
+
+func TestRecoveryDatabaseErrorsFailStartupSafely(t *testing.T) {
+	h := NewHarness(t)
+	ctx := h.Ctx(t)
+	step := stepper(t)
+	file := NewRandomFile(t, "docs/db-errors.bin", 100_003)
+	var sid, orphan string
+	var lis net.Listener
+
+	step("build_state_that_needs_a_database_reset_then_stop_server", func(t *testing.T) {
+		sid = h.OpenUpload(t, ctx, file, 1).GetSessionId()
+		h.UploadRange(t, ctx, sid, file, 0, 3*lcChunk)
+		if err := h.Staging.FS.Remove(sid); err != nil { // durable offset now lies
+			t.Fatalf("remove staging file: %v", err)
+		}
+		orphan = h.CreateOrphan(t, 5000)
+		lis = h.StopAndReopen(t)
+	})
+
+	for _, c := range []struct {
+		name     string
+		fault    func(*Harness)
+		sentinel error  // error the startup failure must wrap, if any
+		contains string // otherwise, text it must contain
+	}{
+		{"listing_sessions_fails", func(h *Harness) {
+			h.DecoratedRepos.UploadSessions.ListActiveUploadForRecoveryFn = func(context.Context) ([]ingestion.RecoverableUpload, error) {
+				return nil, errInjected
+			}
+		}, errInjected, ""},
+		{"resetting_an_offset_fails", func(h *Harness) {
+			h.DecoratedRepos.UploadSessions.ResetOffsetForRecoveryFn = func(context.Context, string, int64, time.Time) error {
+				return errInjected
+			}
+		}, errInjected, ""},
+		{"snapshot_contains_a_duplicate_session", func(h *Harness) {
+			repo := h.DecoratedRepos.UploadSessions
+			real := repo.UploadSessionRepository
+			repo.ListActiveUploadForRecoveryFn = func(ctx context.Context) ([]ingestion.RecoverableUpload, error) {
+				got, err := real.ListActiveUploadForRecovery(ctx)
+				if err != nil || len(got) == 0 {
+					return got, err
+				}
+				return append(got, got[0]), nil
+			}
+		}, nil, "duplicate"},
+	} {
+		step(c.name, func(t *testing.T) {
+			err := h.TryStart(t, lis, c.fault)
+			switch {
+			case err == nil:
+				t.Fatal("startup succeeded despite a recovery database error")
+			case c.sentinel != nil && !errors.Is(err, c.sentinel):
+				t.Fatalf("startup error = %v, want it to wrap %v", err, c.sentinel)
+			case c.contains != "" && !strings.Contains(err.Error(), c.contains):
+				t.Fatalf("startup error = %v, want it to mention %q", err, c.contains)
+			}
+			h.AssertNotServing(t)
+
+			// Without a trustworthy database view recovery must not "fix" anything.
+			if got := h.Session(t, sid).DurableOffset; got != 3*lcChunk {
+				t.Fatalf("database offset = %d, want unchanged %d", got, 3*lcChunk)
+			}
+			if h.StagingDigest(t, orphan) == "absent" {
+				t.Fatal("orphan removed although the database snapshot was not usable")
+			}
+		})
+	}
+
+	step("healthy_start_resets_offset_removes_orphan_and_completes", func(t *testing.T) {
+		h.startServer(t, lis)
+		if got := h.Session(t, sid).DurableOffset; got != 0 {
+			t.Fatalf("database offset = %d, want 0 after recovery", got)
+		}
+		if h.StagingDigest(t, orphan) != "absent" {
+			t.Fatal("orphan still present after a healthy recovery")
+		}
+		h.CleanupObject(t, file)
+		h.UploadRange(t, ctx, sid, file, 0, len(file.Data))
+		h.FinishAndVerify(t, ctx, sid, file, 1)
+	})
+}
+
+// ---------- IT-29 ----------
+
+func TestRestartAfterPartialCleanupRediscoversRemainingWork(t *testing.T) {
+	h := NewHarness(t, WithCleanup(100*time.Millisecond, time.Nanosecond))
+	ctx := h.Ctx(t)
+	step := stepper(t)
+
+	// Faults are keyed by session id, armed after the ids are known.
+	var failRemove, failMark atomic.Value
+	realStaging := h.StagingDec.RecoveryStorage
+	h.StagingDec.RemoveFn = func(id string) error {
+		if v, _ := failRemove.Load().(string); v != "" && id == v {
+			return errInjected
+		}
+		return realStaging.Remove(id)
+	}
+	repo := h.DecoratedRepos.UploadSessions
+	realRepo := repo.UploadSessionRepository
+	repo.MarkStagingDeletedFn = func(c context.Context, id string, st ingestion.UploadState, now time.Time) error {
+		if v, _ := failMark.Load().(string); v != "" && id == v {
+			return errInjected
+		}
+		return realRepo.MarkStagingDeleted(c, id, st, now)
+	}
+
+	files := []TestFile{
+		NewRandomFile(t, "docs/p-a.bin", 50_003),
+		NewRandomFile(t, "docs/p-b.bin", 50_011),
+		NewRandomFile(t, "docs/p-c.bin", 50_021),
+	}
+	var sids [3]string
+
+	step("commit_three_sessions_with_cleanup_faults_armed", func(t *testing.T) {
+		for i, f := range files {
+			h.CleanupObject(t, f)
+			sids[i] = h.UploadAll(t, ctx, f)
+		}
+		failRemove.Store(sids[1]) // B: file removal fails
+		failMark.Store(sids[2])   // C: file removed, database flag update fails
+		for i, f := range files {
+			if err := h.Finalize(ctx, sids[i]); err != nil {
+				t.Fatalf("finalize %s: %v", f.Path, err)
+			}
+		}
+	})
+
+	step("cleanup_is_left_half_done", func(t *testing.T) {
+		Eventually(t, 10*time.Second, "A fully cleaned, C file gone, B file kept", func() bool {
+			cand := h.CleanupCandidates(t, ctx)
+			return !cand[sids[0]] && cand[sids[1]] && cand[sids[2]] &&
+				h.StagingDigest(t, sids[0]) == "absent" &&
+				h.StagingDigest(t, sids[1]) != "absent" &&
+				h.StagingDigest(t, sids[2]) == "absent"
+		})
+	})
+
+	step("restart_rediscovers_and_finishes_the_remaining_cleanup", func(t *testing.T) {
+		h.Restart(t) // fresh decorators: the faults are gone
+		Eventually(t, 10*time.Second, "no cleanup candidates or staging files left", func() bool {
+			cand := h.CleanupCandidates(t, ctx)
+			for _, sid := range sids {
+				if cand[sid] || h.StagingDigest(t, sid) != "absent" {
+					return false
+				}
+			}
+			return true
+		})
+		for i, f := range files { // cleanup never touches committed data
+			h.VerifyCommitted(t, ctx, sids[i], f, 1)
+		}
+	})
+}

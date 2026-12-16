@@ -344,20 +344,17 @@ func TestExistingCorruptS3ObjectIsNotAccepted(t *testing.T) {
 		}
 	})
 
-	// Need to add rejected session can still upload with same generation
-	// step("object_file_deleted_so_upload_can_be_promoted", func(t *testing.T) {
-	// 	key := h.ObjectKey(t, file)
-	// 	_ = h.Objects.Delete(context.Background(), key)
-	// 	sid = h.UploadAll(t, ctx, file)
-	// 	if err := h.Finalize(ctx, sid); err != nil {
-	// 		t.Fatalf("%v", err)
-	// 	}
-	// 	h.AssertStaged(t, sid, "")
-	// 	h.VerifyCommitted(t, ctx, sid, file, 2)
-	// })
+	step("object_file_deleted_so_upload_with_gen2_can_be_promoted", func(t *testing.T) {
+		key := h.ObjectKey(t, file)
+		_ = h.Objects.Delete(context.Background(), key)
+		sid := h.OpenUpload(t, ctx, file, 2).GetSessionId()
+		h.UploadRange(t, ctx, sid, file, 0, len(file.Data))
+		if err := h.Finalize(ctx, sid); err != nil {
+			t.Fatalf("%v", err)
+		}
+		h.VerifyCommitted(t, ctx, sid, file, 2)
+	})
 }
-
-
 
 // ---------- IT-20 ----------
 
@@ -407,7 +404,6 @@ func TestPromotionWorkerPanicIsContained(t *testing.T) {
 		h.VerifyCommitted(t, ctx, sidA, a, 1)
 	})
 }
-
 
 // ---------- IT-21 ----------
 

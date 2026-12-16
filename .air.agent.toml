@@ -6,7 +6,7 @@ testdata_dir = "testdata"
 tmp_dir = "tmp"
 
 [build]
-  args_bin = ["start"]
+  args_bin = ["start", "generate-only true"]
   bin = "./tmp/magnetar-agent"
   cmd = "go build -o ./tmp/magnetar-agent ./cmd/magnetar-agent"
   delay = 1000

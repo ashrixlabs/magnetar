@@ -12,6 +12,9 @@ environments, transfers them to a central server, verifies their content, and st
 -   [Core concepts](03-core-concepts.md) --- the vocabulary used throughout the system.
 -   [Ingestion lifecycle](04-ingestion-lifecycle.md) --- the sequence from file discovery to committed version.
 -   [Reliability and recovery](05-reliability-and-recovery.md) --- durable upload behavior and background repair workflows.
+-   [System integration test plan](09-magnetar-integration-test-plan.md) --- End-to-end scenarios, failure injection, recovery expectations and the failure-to-invariant matrix.
+
+
 
 ## Running Magnetar
 

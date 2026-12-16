@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/config"
@@ -73,6 +75,8 @@ type Harness struct {
 	Client         pb.IngestionServiceClient
 	conn           *grpc.ClientConn
 
+	srvOpts server.Options
+
 	AgentID  string
 	SourceID string
 
@@ -84,6 +88,7 @@ type Harness struct {
 
 func NewHarness(t *testing.T) *Harness {
 	t.Helper()
+	// os.Setenv("MAGNETAR_TEST_DATABASE_URL", "")
 	os.Setenv("MAGNETAR_TEST_DATABASE_URL", "postgres://postgres:12345678@localhost:5432/magnetar_test?sslmode=disable")
 	os.Setenv("MAGNETAR_TEST_S3_ENDPOINT", "http://localhost:9000")
 	os.Setenv("MAGNETAR_TEST_S3_BUCKET", "magnetar-test")
@@ -420,6 +425,24 @@ func (h *Harness) StagingSizeOrZero(t *testing.T, sid string) int64 {
 	return info.Size()
 }
 
+// CreateOrphan writes a staging file that no database session refers to.
+func (h *Harness) CreateOrphan(t *testing.T, size int) string {
+	t.Helper()
+	id := uuid.New().String()
+	f, err := h.Staging.FS.Create(id)
+	if err != nil {
+		t.Fatalf("create orphan staging file: %v", err)
+	}
+	if size > 0 {
+		if _, err := f.WriteAt(bytes.Repeat([]byte{0xAB}, size), 0); err != nil {
+			t.Fatalf("write orphan: %v", err)
+		}
+	}
+	_ = f.Sync()
+	_ = f.Close()
+	return id
+}
+
 func (h *Harness) StagingPrefixEquals(t *testing.T, sid string, f TestFile, n int) {
 	t.Helper()
 	file, err := h.Staging.FS.Open(sid)
@@ -451,6 +474,28 @@ func (h *Harness) StagingSize(t *testing.T, sessionID string) int64 {
 	return info.Size()
 }
 
+// StagingDigest returns "absent" or "<size> bytes sha=<prefix>".
+func (h *Harness) StagingDigest(t *testing.T, sid string) string {
+	t.Helper()
+	f, err := h.Staging.FS.Open(sid)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, staging.ErrStagingFileMissing) {
+		return "absent"
+	}
+	if err != nil {
+		t.Fatalf("open staging file %s: %v", sid, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatalf("stat staging file %s: %v", sid, err)
+	}
+	sum := sha256.New()
+	if _, err := io.Copy(sum, io.NewSectionReader(f, 0, info.Size())); err != nil {
+		t.Fatalf("hash staging file %s: %v", sid, err)
+	}
+	return fmt.Sprintf("%d bytes sha=%x", info.Size(), sum.Sum(nil)[:6])
+}
+
 // FailNextOffsetCommit fails the next AdvanceOffset once, i.e. after the chunk
 // bytes were already written and synced to staging.
 func (h *Harness) FailNextOffsetCommit() {
@@ -464,6 +509,20 @@ func (h *Harness) FailNextOffsetCommit() {
 		return real.AdvanceOffset(ctx, p, now)
 	}
 }
+
+// InstallS3Switch lets a test take object storage up and down. Flip the
+// returned flag; never reassign the hook while the scheduler is running.
+func (h *Harness) InstallS3Switch() *atomic.Bool {
+	var down atomic.Bool
+	h.ObjectsDec.VerifyFn = func(ctx context.Context, key string, sha []byte, size int64) (bool, error) {
+		if down.Load() {
+			return false, errS3Down
+		}
+		return h.Objects.Verify(ctx, key, sha, size)
+	}
+	return &down
+}
+
 
 func (h *Harness) FinishAndVerify(t *testing.T, ctx context.Context, sid string, f TestFile, wantGen int64) {
 	t.Helper()

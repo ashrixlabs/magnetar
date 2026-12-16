@@ -130,6 +130,9 @@ This project includes a simplified architecture guide designed for general under
 - [Getting started](docs/06-getting-started.md) — First local server workflow
 - [Configuration](docs/07-configuration.md) — Server configuration reference
 - [Development](docs/08-development.md) — Build, test, and contribution workflow
+- [Integration test plan](docs/09-magnetar-integration-test-plan.md) — End-to-end failure scenarios, system invariants, and recovery testing.
+
+
 
 ## Development status
 
@@ -147,6 +150,32 @@ failure-model testing.
 
 Interfaces, configuration, and operational procedures may change between
 pre-v1 versions.
+
+
+## Reliability and integration testing
+Magnetar's reliability is validated through end-to-end integration tests that exercise the assembled ingestion system rather than isolated components.
+
+The tests use real implementations of the gRPC transport, database repositories, staging filesystem, background workers, and S3-compatible object storage. Failures are injected at selected system boundaries to verify how Magnetar behaves when operations fail, responses are lost, or the server restarts.
+
+The testing strategy is built around **system invariants**, not simply expected error responses.
+
+Key guarantees under validation include:
+
+- Durable ingestion: acknowledged chunks must remain consistent with persisted upload state.
+- Safe retries: repeated operations must not corrupt uploads or create duplicate logical versions.
+- Content integrity: committed objects must match their expected size and SHA-256 digest.
+- Recoverable promotion: interrupted object-storage uploads and database commits must be safely retryable.
+- State convergence: startup recovery and reconciliation must restore valid system state without silently accepting inconsistencies.
+- Safe cleanup: unfinished ingestion must not lose data required for recovery.
+- Bounded concurrency: concurrent ingestion must respect resource limits and preserve session isolation.
+
+Each failure scenario defines its injection point, expected durable state, recovery action, final state, and the invariant it is intended to validate.
+
+See the [System Integration Test Plan](docs/09-magnetar-integration-test-plan.md) for the complete scenario catalog, failure-to-invariant matrix, and testing principles.
+
+The test plan describes the intended reliability coverage; implementation and verification of individual scenarios are tracked separately.
+
+
 
 
 ## Contributing
