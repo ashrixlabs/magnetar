@@ -6,9 +6,9 @@ http:
   address: "127.0.0.1:8080"
 
 database:
-  driver: "postgres"
-  dsn: "postgres://postgres:12345678@localhost:5432/magnetar_dev?sslmode=disable"
-  # dsn: "db.sqlite"
+  driver: "sqlite"
+  # dsn: "postgres://postgres:12345678@localhost:5432/magnetar_dev?sslmode=disable"
+  dsn: "db.sqlite"
   max_open_conns: 20
   max_idle_conns: 5
   conn_max_lifetime: "30m"

@@ -9,6 +9,7 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
+	"google.golang.org/grpc"
 )
 
 
@@ -54,7 +55,7 @@ func TestHappyPath(t *testing.T) {
 				UploadSessionId: sessionID,
 				Offset:          uint64(off),
 				Data:            file.Data[off:end],
-			})
+			}, grpc.WaitForReady(true))
 			if err != nil {
 				t.Fatalf("UploadChunk at offset %d: %v", off, err)
 			}
@@ -85,7 +86,7 @@ func TestHappyPath(t *testing.T) {
 			UploadSessionId: sessionID,
 			Offset:          uint64(lastStart),
 			Data:            file.Data[lastStart:],
-		})
+		},grpc.WaitForReady(true))
 		if err != nil {
 			t.Fatalf("retry last chunk: %v", err)
 		}
@@ -103,7 +104,7 @@ func TestHappyPath(t *testing.T) {
 	step("finalize_commits_verified_content", func(t *testing.T) {
 		if _, err := h.Client.FinalizeUpload(ctx, &pb.FinalizeUploadRequest{
 			UploadSessionId: sessionID,
-		}); err != nil {
+		}, grpc.WaitForReady(true)); err != nil {
 			t.Fatalf("FinalizeUpload: %v", err)
 		}
 		// NOTE: FinalizeUploadResponse is currently empty (version_id,

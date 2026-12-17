@@ -2,9 +2,12 @@ package testutil
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +16,7 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/database"
 	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/ashrixlabs/magnetar/internal/repository/postgres"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -34,15 +38,36 @@ type Postgres struct {
 func NewPostgres(t testing.TB) *Postgres {
 	t.Helper()
 
-	dsn := os.Getenv(TestDatabaseURLEnv)
-	if dsn == "" {
+	baseDSN := os.Getenv(TestDatabaseURLEnv)
+	if baseDSN == "" {
 		t.Skipf("%s is not set", TestDatabaseURLEnv)
 	}
 
-	fixture := &Postgres{
-		DSN: dsn,
+	// One schema per test: recovery, the scheduler and the cleanup worker scan
+	// whole tables, so a shared schema makes every test process every other
+	// test's leftover rows.
+	schema := "magnetar_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+
+	u, err := url.Parse(baseDSN) // requires a postgres:// URL DSN
+	if err != nil {
+		t.Fatalf("parse %s: %v", TestDatabaseURLEnv, err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	admin, err := pgxpool.New(ctx, baseDSN)
+	if err != nil {
+		t.Fatalf("connect admin pool: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		admin.Close()
+		t.Fatalf("create test schema: %v", err)
 	}
 
+	fixture := &Postgres{DSN: u.String()}
 	fixture.open(t)
 
 	t.Cleanup(func() {
@@ -50,6 +75,12 @@ func NewPostgres(t testing.TB) *Postgres {
 		if err := fixture.Close(); err != nil {
 			t.Errorf("close test PostgreSQL pool: %v", err)
 		}
+		dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer dcancel()
+		if _, err := admin.Exec(dctx, `DROP SCHEMA `+schema+` CASCADE`); err != nil {
+			t.Errorf("drop test schema %s: %v", schema, err)
+		}
+		admin.Close()
 	})
 
 	return fixture
@@ -82,17 +113,26 @@ func (p *Postgres) Reopen(t testing.TB) {
 }
 
 // Close closes the connection pool. It is safe to call repeatedly.
+// Close closes the pool. pgxpool.Close blocks until every acquired connection
+// is released, so a leaked connection would hang the whole run; report it
+// instead.
 func (p *Postgres) Close() error {
 	if p == nil || p.DB == nil {
 		return nil
 	}
+	db := p.DB
+	p.DB, p.Repos = nil, nil
 
-	p.DB.Close()
-	p.DB = nil
-	p.Repos = nil
-
-	return nil
+	done := make(chan struct{})
+	go func() { db.Close(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-time.After(10 * time.Second):
+		return errors.New("pgxpool.Close blocked for 10s: a connection was never released")
+	}
 }
+
 
 func (p *Postgres) open(t testing.TB) {
 	t.Helper()
@@ -102,7 +142,7 @@ func (p *Postgres) open(t testing.TB) {
 
 	db, err := database.OpenPostgres(ctx, database.Config{
 		DSN:             p.DSN,
-		MaxOpenConns:    10,
+		MaxOpenConns:    20,
 		MaxIdleConns:    5,
 		ConnMaxLifetime: 30 * time.Minute,
 		ConnMaxIdleTime: 5 * time.Minute,
@@ -111,6 +151,15 @@ func (p *Postgres) open(t testing.TB) {
 	if err != nil {
 		t.Fatalf("open test PostgreSQL database: %v", err)
 	}
+
+	logger := slog.New(slog.Default().Handler())
+	logger.Error(
+		"postgres pool",
+		 "total", db.Stat().TotalConns(),
+		 "acquired", db.Stat().AcquiredConns(),
+		 "idle", db.Stat().IdleConns(),
+		 "constructing", db.Stat().ConstructingConns(),
+	)
 
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if err := database.Migrate(ctx, db, discardLogger); err != nil {

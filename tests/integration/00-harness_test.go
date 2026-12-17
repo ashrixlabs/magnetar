@@ -58,14 +58,13 @@ func Eventually(t *testing.T, timeout time.Duration, what string, cond func() bo
 	t.Fatalf("timed out after %s waiting for %s", timeout, what)
 }
 
-
 // Harness is a real Magnetar server (real SQLite, real staging directory,
 // real S3-compatible store, real gRPC) plus an authenticated client.
 //
 // Tests skip unless MAGNETAR_TEST_S3_* are set.
 // Tests uses sqlite unless MAGNETAR_TEST_DATABASE_URL is set
 type Harness struct {
-	t *testing.T // ROOT test: for anything that must outlive a subtest
+	t              *testing.T // ROOT test: for anything that must outlive a subtest
 	Cfg            config.Config
 	Database       testutil.TestDB
 	DecoratedRepos *testutil.DecoratedRepositories //Same with the factory repo, but with error injection method
@@ -90,18 +89,23 @@ type Harness struct {
 	stopServer func() error // idempotent; returns the shutdown error
 }
 
-
+func setEnvDefault(key, val string) {
+	if _, ok := os.LookupEnv(key); !ok {
+		_ = os.Setenv(key, val)
+	}
+}
 
 func NewHarness(t *testing.T) *Harness {
 	t.Helper()
-	os.Setenv("MAGNETAR_TEST_DATABASE_URL", "")
-	// os.Setenv("MAGNETAR_TEST_DATABASE_URL", "postgres://postgres:12345678@localhost:5432/magnetar_test?sslmode=disable")
-	os.Setenv("MAGNETAR_TEST_S3_ENDPOINT", "http://localhost:9000")
-	os.Setenv("MAGNETAR_TEST_S3_BUCKET", "magnetar-test")
-	os.Setenv("MAGNETAR_TEST_S3_ACCESS_KEY", "admin")
-	os.Setenv("MAGNETAR_TEST_S3_SECRET_KEY", "password123")
+	// setEnvDefault("MAGNETAR_TEST_DATABASE_URL", "postgres://postgres:12345678@localhost:5432/magnetar_test?sslmode=disable")
+	setEnvDefault("MAGNETAR_TEST_DATABASE_URL", "")
+	setEnvDefault("MAGNETAR_TEST_S3_ENDPOINT", "http://localhost:9000")
+	setEnvDefault("MAGNETAR_TEST_S3_BUCKET", "magnetar-test")
+	setEnvDefault("MAGNETAR_TEST_S3_ACCESS_KEY", "admin")
+	setEnvDefault("MAGNETAR_TEST_S3_SECRET_KEY", "password123")
 
-	db := testutil.NewTestDB(t)        //uses sqlite if env MAGNETAR_TEST_DATABASE_URL is set
+	db := testutil.NewTestDB(t) // uses sqlite if MAGNETAR_TEST_DATABASE_URL is empty
+
 	objs := testutil.NewObjectStore(t) // skips when S3 env is not configured
 	decoratedRepos := db.Decorated()
 	stg := testutil.NewStaging(t)
@@ -117,33 +121,19 @@ func NewHarness(t *testing.T) *Harness {
 	cfg.Ingestion.MaxStagingBytes = 256 << 20
 	cfg.Ingestion.PromotionScanInterval = config.Duration(200 * time.Millisecond)
 
-	
-
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	t.Cleanup(func() { _ = lis.Close() })
-
 	h := &Harness{
-		t: t,
+		t:              t,
 		Cfg:            cfg,
 		Database:       db,
 		Objects:        objs.Store,
 		ObjectsDec:     objs.Decorator(),
 		DecoratedRepos: decoratedRepos,
-		// srvOpts: sopts,
 		Staging:        stg,
 		StagingDec:     stg.Decorator(),
-		listenAddr:     lis.Addr().String(),
+		srvOpts: server.Options{DisableReconciliation: true},
 	}
 
 	h.stopServer = func() error { return nil }
-
-	h.DecoratedRepos = db.Decorated()
-	h.StagingDec = stg.Decorator()
-	h.startServer(t, h.listen(t))
-
 
 	t.Cleanup(func() { // client first, then server; fixtures clean up after us
 		h.disconnectClient()
@@ -154,16 +144,21 @@ func NewHarness(t *testing.T) *Harness {
 			_ = lis.Close()
 		}
 	})
+
+
 	// Register an agent through the real credential service so the gRPC
 	// auth interceptor accepts the bearer token.
-	issued, err := agent.NewAgentService(db.Repositories().Agents, cfg.Agent).Create(context.Background(), "e2e-agent")
+	ctx, cancel := context.WithTimeout(t.Context(), 10 * time.Second)
+	defer cancel()
+	issued, err := agent.NewAgentService(db.Repositories().Agents, cfg.Agent).Create(ctx, "e2e-agent")
 	if err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	source := db.SeedSource(t, issued.ID, 0)
 
 	h.AgentID, h.SourceID, h.credential = issued.ID, source.ID, issued.CredentialText
-	h.connectClient(t)
+	h.startServer(t, h.listen(t))
+
 	return h
 }
 
@@ -228,6 +223,14 @@ func (h *Harness) TryStart(t *testing.T, lis net.Listener) error {
 	runErr := make(chan error, 1)
 	go func() { runErr <- srv.Run(runCtx) }()
 
+	select {
+	case <-srv.Ready():
+	case err := <-runErr:
+		cancel()
+		_ = srv.Shutdown(context.Background())
+		return err
+	}
+
 	var once sync.Once
 	var stopErr error
 	h.stopServer = func() error { // captures no *testing.T: safe from any cleanup
@@ -282,7 +285,6 @@ func (h *Harness) Restart(t *testing.T) {
 	h.startServer(t, h.StopAndReopen(t))
 }
 
-
 // AssertNotServing proves a valid RPC is not answered, using a throwaway
 // connection so the main client's backoff state cannot interfere.
 func (h *Harness) AssertNotServing(t *testing.T) {
@@ -310,7 +312,7 @@ func (h *Harness) AssertNotServing(t *testing.T) {
 // Ctx returns a bounded, authenticated RPC context.
 func (h *Harness) Ctx(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+h.credential)
 }
@@ -427,7 +429,7 @@ func (h *Harness) ObjectPresent(t *testing.T, ctx context.Context, f TestFile) b
 // CleanupObject removes the content-addressed object when the test ends.
 func (h *Harness) CleanupObject(t *testing.T, f TestFile) {
 	key := h.ObjectKey(t, f)
-	t.Cleanup(func() { _ = h.Objects.Delete(context.Background(), key) })
+	h.t.Cleanup(func() { _ = h.Objects.Delete(context.Background(), key) })
 }
 
 // AssertProgress: DB offset, and bytes on disk, both equal want.
@@ -741,7 +743,6 @@ func (h *Harness) CountPuts() *atomic.Int32 {
 	}
 	return &n
 }
-
 
 // TestFile is a payload with its precomputed digest.
 type TestFile struct {

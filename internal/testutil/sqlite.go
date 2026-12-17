@@ -29,7 +29,7 @@ func NewSQLite(t testing.TB) *SQLite {
 	t.Helper()
 
 	fixture := &SQLite{
-		DSN: filepath.Join(t.TempDir(), "magnetar-test.db"),
+		DSN: filepath.Join(t.TempDir(), "test.db"),
 	}
 
 	fixture.open(t)
@@ -152,7 +152,8 @@ func seedAgent(t testing.TB, repos *factory.Repositories, name string) agent.Age
 		name = "test-agent"
 	}
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5 *time.Second)
+	defer cancel()
 	id := uuid.NewString()
 
 	hash := sha256.Sum256([]byte("test-credential:" + id))
@@ -192,8 +193,11 @@ func seedSource(
 		MaxFileBytes:    maxFileBytes,
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 10 *time.Second)
+	defer cancel()
+
 	if err := repos.Sources.Create(
-		context.Background(),
+		ctx,
 		agent.CreateSourceParams{
 			ID:              source.ID,
 			AgentID:         source.AgentID,
@@ -207,7 +211,7 @@ func seedSource(
 	}
 
 	created, err := repos.Sources.GetByID(
-		context.Background(),
+		ctx,
 		source.ID,
 	)
 	if err != nil {

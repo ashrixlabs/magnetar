@@ -8,6 +8,21 @@ import (
 	"time"
 )
 
+// Ready returns a channel that is closed once Run has started its listeners
+// and background workers. Callers waiting on Ready should also select on Run
+// returning early.
+func (s *Server) Ready() <-chan struct{} {
+	return s.ready
+}
+
+func (s *Server) markReady() {
+	if s.ready != nil {
+		s.readyOnce.Do(func() {
+			close(s.ready)
+		})
+	}
+}
+
 func (s *Server) Run(parent context.Context) error {
 	if parent == nil {
 		return fmt.Errorf("run context cannot be nil")
@@ -104,6 +119,8 @@ func (s *Server) Run(parent context.Context) error {
 	go func() {
 		serveErr <- s.grpcServer.Serve(listener)
 	}()
+
+	s.markReady()
 
 	// 4. Start the optional HTTP listener.
 

@@ -20,7 +20,7 @@ type Staging struct {
 func NewStaging(t testing.TB) *Staging {
 	t.Helper()
 
-	root := filepath.Join(t.TempDir(), "magnetar")
+	root := t.TempDir()
 
 	s := &Staging{
 		Root: root,

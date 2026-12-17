@@ -34,7 +34,7 @@ func OpenSQLite(ctx context.Context, cfg SQLiteConfig) (*sql.DB, error) {
 		return nil, errors.New("database ping timeout must be positive")
 	}
 
-	db, err := sql.Open("sqlite", cfg.DSN)
+	db, err := sql.Open("sqlite", sqliteDSNWithPragmas(cfg.DSN))
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
@@ -52,23 +52,35 @@ func OpenSQLite(ctx context.Context, cfg SQLiteConfig) (*sql.DB, error) {
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
 
-	pragmas := []string{
-		"PRAGMA foreign_keys = ON;",
-		"PRAGMA busy_timeout = 5000;",
-	}
-	if !isInMemorySQLiteDSN(cfg.DSN) {
-		pragmas = append(pragmas, "PRAGMA journal_mode = WAL;", "PRAGMA synchronous = FULL;")
-	}
-
-	for _, stmt := range pragmas {
-		if _, err := db.ExecContext(pingCtx, stmt); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("configure sqlite (%s): %w", stmt, err)
-		}
-	}
-
 	return db, nil
 }
+
+// SQLite settings such as busy_timeout and foreign_keys are PER CONNECTION.
+// Running them with db.Exec configures only one pooled connection, so they
+// are carried in the DSN to reach every connection the pool opens.
+// _txlock=immediate makes BEGIN take the write lock up front: a deferred
+// transaction that reads and then writes cannot upgrade under contention,
+// and busy_timeout does not help it.
+func sqliteDSNWithPragmas(dsn string) string {
+	if strings.Contains(dsn, "_pragma=") {
+		return dsn // the caller configured it explicitly
+	}
+	params := []string{
+		"_pragma=busy_timeout(5000)",
+		"_pragma=foreign_keys(1)",
+	}
+	if !isInMemorySQLiteDSN(dsn) {
+		params = append(params, "_pragma=journal_mode(WAL)", "_pragma=synchronous(FULL)")
+	}
+	params = append(params, "_txlock=immediate")
+
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	return dsn + sep + strings.Join(params, "&")
+}
+
 
 // MigrateSQLite applies embedded SQLite migrations using Goose.
 func MigrateSQLite(ctx context.Context, db *sql.DB, logger *slog.Logger) error {

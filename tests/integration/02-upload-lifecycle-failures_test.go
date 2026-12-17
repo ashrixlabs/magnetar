@@ -8,6 +8,7 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -398,7 +399,7 @@ func TestNewGenerationWhileUploadActive(t *testing.T) {
 			ExpectedSha256: v1.SHA[:],
 			SourceMtimeNs: 1_700_000_000_000_000_000,
 			SourceCtimeNs: 1_700_000_000_000_000_001,
-		}); err == nil {
+		}, grpc.WaitForReady(true)); err == nil {
 			t.Fatal("generation 1 accepted after generation 2 committed")
 		}
 	})
@@ -429,7 +430,7 @@ func TestAgentDisconnectsImmediatelyAfterFinalization(t *testing.T) {
 			return err
 		}
 
-		_, err := h.Client.FinalizeUpload(callCtx, &pb.FinalizeUploadRequest{UploadSessionId: sid})
+		_, err := h.Client.FinalizeUpload(callCtx, &pb.FinalizeUploadRequest{UploadSessionId: sid}, grpc.WaitForReady(true))
 		if status.Code(err) != codes.Canceled {
 			t.Fatalf("FinalizeUpload error = %v, want Canceled", err)
 		}

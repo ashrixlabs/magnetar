@@ -30,6 +30,8 @@ type Options struct {
 	Listener net.Listener
 
 	Tuning Tuning
+
+	DisableReconciliation bool
 }
 
 type Server struct {
@@ -43,6 +45,8 @@ type Server struct {
 
 	runCancel context.CancelFunc
 	runDone   chan struct{}
+	readyOnce sync.Once
+	ready     chan struct{}
 
 	shutdownDone chan struct{}
 	shutdownErr  error
@@ -83,8 +87,6 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 	}
 	return srv, nil
 }
-
-
 
 func NewServerWithDependencies(
 	ctx context.Context,
@@ -151,30 +153,29 @@ func NewServerWithDependencies(
 		return nil, fmt.Errorf("initialize staging cleanup worker: %w", err)
 	}
 
-	reconciliationService, err := reconciliation.New(
-		repositories.ContentObjects,
-		deps.ObjectStore,
-		reconciliation.NewLoggerReporter(logger),
-		reconciliation.Config{
-			BatchSize:     tuning.ReconcileBatchSize,
-			VerifyContent: tuning.ReconcileVerifyContent,
-			OrphanGrace:   tuning.ReconcileOrphanGrace,
-		},
-	)
-
-	if err != nil {
-		return nil, fmt.Errorf("create reconciliation service: %w", err)
-	}
-
-	reconciler, err := reconciliation.NewRunner(
-		reconciliationService,
-		logger,
-		reconciliation.RunnerConfig{
-			Interval: cfg.Background.RecoveryInterval.Value(),
-		},
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create reconciliation runner: %w", err)
+	var reconciler *reconciliation.Runner
+	if !opts.DisableReconciliation {
+		reconciliationService, err := reconciliation.New(
+			repositories.ContentObjects,
+			deps.ObjectStore,
+			reconciliation.NewLoggerReporter(logger),
+			reconciliation.Config{
+				BatchSize:     tuning.ReconcileBatchSize,
+				VerifyContent: tuning.ReconcileVerifyContent,
+				OrphanGrace:   tuning.ReconcileOrphanGrace,
+			},
+		)
+		if err != nil {
+			return nil, fmt.Errorf("create reconciliation service: %w", err)
+		}
+		reconciler, err = reconciliation.NewRunner(
+			reconciliationService,
+			logger,
+			reconciliation.RunnerConfig{Interval: cfg.Background.RecoveryInterval.Value()},
+		)
+		if err != nil {
+			return nil, fmt.Errorf("create reconciliation runner: %w", err)
+		}
 	}
 
 	//===================================================================
@@ -268,6 +269,7 @@ func NewServerWithDependencies(
 		ingestion:      ingestionService,
 		committer:      committer,
 		runDone:        make(chan struct{}),
+		ready:          make(chan struct{}),
 		shutdownDone:   make(chan struct{}),
 		cleanup:        cleanupWorker,
 		reconciler:     reconciler,
