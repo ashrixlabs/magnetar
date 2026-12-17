@@ -306,15 +306,15 @@ func (s *Filesystem) TotalSize() (int64, error) {
 	for _, entry := range entries {
 		name := entry.Name()
 
-		sessionID := strings.TrimSuffix(name, ".part")
+		// sessionID := strings.TrimSuffix(name, ".part")
 
-		if name != sessionID+".part" {
-			return 0, fmt.Errorf("invalid staging entry %q: unexpected filename", name)
-		}
+		// if name != sessionID+".part" {
+		// 	return 0, fmt.Errorf("invalid staging entry %q: unexpected filename", name)
+		// }
 
-		if err := validateSessionID(sessionID); err != nil {
-			return 0, fmt.Errorf("invalid staging entry %q: %w", name, err)
-		}
+		// if err := validateSessionID(sessionID); err != nil {
+		// 	return 0, fmt.Errorf("invalid staging entry %q: %w", name, err)
+		// }
 
 		var stat unix.Stat_t
 		if err := unix.Fstatat(

@@ -27,6 +27,7 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/testutil"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 )
@@ -35,7 +36,6 @@ const lcChunk = 16 * 1024 // 100_003-byte files = 6 full chunks + a short tail
 
 var errInjected = errors.New("injected failure")
 var errS3Down = errors.New("injected: object storage unavailable")
-
 
 // Fail fast if any test fails in the steps
 func stepper(t *testing.T) func(string, func(*testing.T)) {
@@ -58,12 +58,14 @@ func Eventually(t *testing.T, timeout time.Duration, what string, cond func() bo
 	t.Fatalf("timed out after %s waiting for %s", timeout, what)
 }
 
+
 // Harness is a real Magnetar server (real SQLite, real staging directory,
 // real S3-compatible store, real gRPC) plus an authenticated client.
 //
 // Tests skip unless MAGNETAR_TEST_S3_* are set.
 // Tests uses sqlite unless MAGNETAR_TEST_DATABASE_URL is set
 type Harness struct {
+	t *testing.T // ROOT test: for anything that must outlive a subtest
 	Cfg            config.Config
 	Database       testutil.TestDB
 	DecoratedRepos *testutil.DecoratedRepositories //Same with the factory repo, but with error injection method
@@ -75,6 +77,8 @@ type Harness struct {
 	Client         pb.IngestionServiceClient
 	conn           *grpc.ClientConn
 
+	listeners []net.Listener
+
 	srvOpts server.Options
 
 	AgentID  string
@@ -83,13 +87,15 @@ type Harness struct {
 	credential string
 
 	listenAddr string
-	stopServer func()
+	stopServer func() error // idempotent; returns the shutdown error
 }
+
+
 
 func NewHarness(t *testing.T) *Harness {
 	t.Helper()
-	// os.Setenv("MAGNETAR_TEST_DATABASE_URL", "")
-	os.Setenv("MAGNETAR_TEST_DATABASE_URL", "postgres://postgres:12345678@localhost:5432/magnetar_test?sslmode=disable")
+	os.Setenv("MAGNETAR_TEST_DATABASE_URL", "")
+	// os.Setenv("MAGNETAR_TEST_DATABASE_URL", "postgres://postgres:12345678@localhost:5432/magnetar_test?sslmode=disable")
 	os.Setenv("MAGNETAR_TEST_S3_ENDPOINT", "http://localhost:9000")
 	os.Setenv("MAGNETAR_TEST_S3_BUCKET", "magnetar-test")
 	os.Setenv("MAGNETAR_TEST_S3_ACCESS_KEY", "admin")
@@ -101,17 +107,17 @@ func NewHarness(t *testing.T) *Harness {
 	stg := testutil.NewStaging(t)
 
 	cfg := config.DefaultConfig()
-
 	cfg.Database.Driver = db.DbType()
 	cfg.Database.DSN = "test"
 	cfg.Storage.Bucket = os.Getenv("MAGNETAR_TEST_S3_BUCKET")
 	cfg.Staging.Directory = stg.Root
-
 	// DefaultConfig ships tiny dev limits (10s TTL, 4 KiB staging quota).
 	cfg.Ingestion.UploadSessionTTL = config.Duration(10 * time.Minute)
 	cfg.Ingestion.MaxChunkBytes = 64 << 10
 	cfg.Ingestion.MaxStagingBytes = 256 << 20
 	cfg.Ingestion.PromotionScanInterval = config.Duration(200 * time.Millisecond)
+
+	
 
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -120,19 +126,34 @@ func NewHarness(t *testing.T) *Harness {
 	t.Cleanup(func() { _ = lis.Close() })
 
 	h := &Harness{
+		t: t,
 		Cfg:            cfg,
 		Database:       db,
 		Objects:        objs.Store,
 		ObjectsDec:     objs.Decorator(),
 		DecoratedRepos: decoratedRepos,
+		// srvOpts: sopts,
 		Staging:        stg,
 		StagingDec:     stg.Decorator(),
 		listenAddr:     lis.Addr().String(),
 	}
 
-	h.startServer(t, lis)
-	t.Cleanup(func() { h.stopServer() }) // calls the *current* server's stop
+	h.stopServer = func() error { return nil }
 
+	h.DecoratedRepos = db.Decorated()
+	h.StagingDec = stg.Decorator()
+	h.startServer(t, h.listen(t))
+
+
+	t.Cleanup(func() { // client first, then server; fixtures clean up after us
+		h.disconnectClient()
+		if err := h.stopServer(); err != nil {
+			t.Errorf("server shutdown: %v", err)
+		}
+		for _, lis := range h.listeners {
+			_ = lis.Close()
+		}
+	})
 	// Register an agent through the real credential service so the gRPC
 	// auth interceptor accepts the bearer token.
 	issued, err := agent.NewAgentService(db.Repositories().Agents, cfg.Agent).Create(context.Background(), "e2e-agent")
@@ -141,24 +162,40 @@ func NewHarness(t *testing.T) *Harness {
 	}
 	source := db.SeedSource(t, issued.ID, 0)
 
-	h.connectClient(t)
-	t.Cleanup(func() { _ = h.conn.Close() })
 	h.AgentID, h.SourceID, h.credential = issued.ID, source.ID, issued.CredentialText
+	h.connectClient(t)
 	return h
+}
+
+// listen binds a fresh ephemeral port. Its cleanup is registered on the ROOT
+// test: a cleanup on a subtest would close the live listener when that step ends.
+func (h *Harness) listen(t *testing.T) net.Listener {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	h.listenAddr = lis.Addr().String()
+	h.listeners = append(h.listeners, lis)
+	return lis
+}
+
+func (h *Harness) disconnectClient() {
+	if h.conn != nil {
+		_ = h.conn.Close()
+		h.conn = nil
+	}
 }
 
 func (h *Harness) connectClient(t *testing.T) {
 	t.Helper()
-	if h.conn != nil {
-		if err := h.conn.Close(); err != nil {
-			t.Fatalf("close gRPC client connection: %v", err)
-		}
-	}
-
-	conn, err := grpc.NewClient(
-		h.listenAddr,
+	h.disconnectClient()
+	conn, err := grpc.NewClient(h.listenAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
+		grpc.WithConnectParams(grpc.ConnectParams{ // default backoff grows to 2 minutes
+			Backoff:           backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1.5, MaxDelay: 500 * time.Millisecond},
+			MinConnectTimeout: 2 * time.Second,
+		}))
 	if err != nil {
 		t.Fatalf("dial server: %v", err)
 	}
@@ -166,8 +203,13 @@ func (h *Harness) connectClient(t *testing.T) {
 	h.Client = pb.NewIngestionServiceClient(conn)
 }
 
-func (h *Harness) startServer(t *testing.T, lis net.Listener) {
+// TryStart builds and runs a server on lis. prepare may install faults on the
+// fresh decorators BEFORE recovery runs. On error nothing is serving, lis is
+// still open, and the database/staging fixtures stay open for another attempt.
+func (h *Harness) TryStart(t *testing.T, lis net.Listener) error {
 	t.Helper()
+	opts := h.srvOpts
+	opts.Listener = lis
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	srv, err := server.NewServerWithDependencies(runCtx, h.Cfg, testLogger(),
@@ -176,11 +218,10 @@ func (h *Harness) startServer(t *testing.T, lis net.Listener) {
 			ObjectStore:  h.ObjectsDec,
 			Staging:      h.StagingDec,
 			CloseDB:      h.Database.Close,
-		}, server.Options{Listener: lis})
+		}, opts)
 	if err != nil {
 		cancel()
-		_ = h.Staging.Close()
-		t.Fatalf("create server: %v", err)
+		return err
 	}
 	h.Server = srv
 
@@ -188,43 +229,82 @@ func (h *Harness) startServer(t *testing.T, lis net.Listener) {
 	go func() { runErr <- srv.Run(runCtx) }()
 
 	var once sync.Once
-	h.stopServer = func() {
+	var stopErr error
+	h.stopServer = func() error { // captures no *testing.T: safe from any cleanup
 		once.Do(func() {
 			cancel()
 			sctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 			defer stop()
 			if err := srv.Shutdown(sctx); err != nil {
-				t.Errorf("shutdown server: %v", err)
+				stopErr = errors.Join(stopErr, fmt.Errorf("shutdown: %w", err))
 			}
 			select {
 			case err := <-runErr:
 				if err != nil {
-					t.Errorf("server run: %v", err)
+					stopErr = errors.Join(stopErr, fmt.Errorf("run: %w", err))
 				}
 			case <-time.After(5 * time.Second):
-				t.Error("server Run did not return after shutdown")
+				stopErr = errors.Join(stopErr, errors.New("Run did not return after shutdown"))
 			}
 		})
+		return stopErr
 	}
+	return nil
 }
 
-// Restart stops the server gracefully and starts a new one on the same
-// database, staging directory, bucket and address, so startup recovery runs.
-// NOTE: graceful restart, not a crash or power loss (plan principle 4).
+func (h *Harness) startServer(t *testing.T, lis net.Listener) {
+	t.Helper()
+	if err := h.TryStart(t, lis); err != nil {
+		t.Fatalf("create server: %v", err)
+	}
+	h.connectClient(t)
+}
+
+// StopAndReopen stops the server (it closes DB and staging), reopens both, and
+// returns a listener on a FRESH port. Nothing serves afterwards and the client
+// is disconnected, so nothing redials a dead address while the server is down.
+func (h *Harness) StopAndReopen(t *testing.T) net.Listener {
+	t.Helper()
+	h.disconnectClient()
+	if err := h.stopServer(); err != nil {
+		t.Fatalf("stop server: %v", err)
+	}
+	h.Database.Reopen(t)
+	h.Staging.Reopen(t)
+	h.DecoratedRepos = h.Database.Decorated()
+	h.StagingDec = h.Staging.Decorator()
+	return h.listen(t)
+}
+
+// Restart is a graceful restart, not a crash (plan principle 4).
 func (h *Harness) Restart(t *testing.T) {
 	t.Helper()
-	h.stopServer() // the server closes the DB and staging
-	h.Database.Reopen(t)
-	h.DecoratedRepos = h.Database.Decorated()
-	h.Staging.Reopen(t)
-	h.StagingDec = h.Staging.Decorator()
+	h.startServer(t, h.StopAndReopen(t))
+}
 
-	lis, err := net.Listen("tcp", h.listenAddr)
+
+// AssertNotServing proves a valid RPC is not answered, using a throwaway
+// connection so the main client's backoff state cannot interfere.
+func (h *Harness) AssertNotServing(t *testing.T) {
+	t.Helper()
+	conn, err := grpc.NewClient(h.listenAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
-		t.Fatalf("re-listen on %s: %v", h.listenAddr, err)
+		t.Fatalf("dial: %v", err)
 	}
-	h.startServer(t, lis)
-	h.connectClient(t)
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+h.credential)
+
+	probe := NewRandomFile(t, "docs/probe.bin", 10)
+	_, err = pb.NewIngestionServiceClient(conn).OpenOrResumeUpload(ctx, &pb.OpenOrResumeUploadRequest{
+		SourceId: h.SourceID, RelativePath: probe.Path, ObservationGeneration: 1,
+		ExpectedSize: int64(len(probe.Data)), ExpectedSha256: probe.SHA[:],
+		SourceMtimeNs: 1_700_000_000_000_000_000, SourceCtimeNs: 1_700_000_000_000_000_001,
+	}) // no WaitForReady: fail fast
+	if err == nil {
+		t.Fatal("server answered an RPC after failed startup recovery")
+	}
 }
 
 // Ctx returns a bounded, authenticated RPC context.
@@ -372,7 +452,6 @@ func (h *Harness) AssertVersionCount(t *testing.T, ctx context.Context, f TestFi
 	}
 }
 
-
 func (h *Harness) AssertNoLogicalCommit(t *testing.T, ctx context.Context, f TestFile) {
 	t.Helper()
 	if _, err := h.DecoratedRepos.Versions.GetLatest(ctx, h.SourceID, f.Path); !errors.Is(err, repository.ErrNotFound) {
@@ -406,7 +485,6 @@ func (h *Harness) failCommitOnce() {
 		return real.Commit(ctx, p)
 	}
 }
-
 
 func (h *Harness) StagingSizeOrZero(t *testing.T, sid string) int64 {
 	t.Helper()
@@ -523,7 +601,6 @@ func (h *Harness) InstallS3Switch() *atomic.Bool {
 	return &down
 }
 
-
 func (h *Harness) FinishAndVerify(t *testing.T, ctx context.Context, sid string, f TestFile, wantGen int64) {
 	t.Helper()
 	if _, err := h.Client.FinalizeUpload(ctx, &pb.FinalizeUploadRequest{UploadSessionId: sid},
@@ -568,6 +645,93 @@ func (h *Harness) VerifyCommitted(t *testing.T, ctx context.Context, sid string,
 	}
 }
 
+func (h *Harness) TruncateStaging(t *testing.T, sid string, n int64) {
+	t.Helper()
+	f, err := h.Staging.FS.Open(sid)
+	if err != nil {
+		t.Fatalf("open staging file: %v", err)
+	}
+	if err := f.Truncate(n); err != nil {
+		t.Fatalf("truncate staging file: %v", err)
+	}
+	_ = f.Sync()
+	_ = f.Close()
+}
+
+// BuildUploadingIncident leaves five UPLOADING sessions in five different
+// durable states, as a crash could.
+func (h *Harness) BuildUploadingIncident(t *testing.T, ctx context.Context) []*uploading {
+	t.Helper()
+	mk := func(name string) *uploading {
+		return &uploading{file: NewRandomFile(t, "docs/"+name+".bin", 100_003)}
+	}
+	clean, tail, short, missing, fresh := mk("clean"), mk("tail"), mk("short"), mk("missing"), mk("fresh")
+
+	// clean: file size == durable offset.
+	clean.sid = h.OpenUpload(t, ctx, clean.file, 1).GetSessionId()
+	h.UploadRange(t, ctx, clean.sid, clean.file, 0, 2*lcChunk)
+	clean.wantOffset = 2 * lcChunk
+
+	// short: file shorter than the durable offset -> reset to 0.
+	short.sid = h.OpenUpload(t, ctx, short.file, 1).GetSessionId()
+	h.UploadRange(t, ctx, short.sid, short.file, 0, 3*lcChunk)
+	h.TruncateStaging(t, short.sid, 20_000)
+
+	// missing: durable bytes claimed, file gone -> reset to 0.
+	missing.sid = h.OpenUpload(t, ctx, missing.file, 1).GetSessionId()
+	h.UploadRange(t, ctx, missing.sid, missing.file, 0, 3*lcChunk)
+	if err := h.Staging.FS.Remove(missing.sid); err != nil {
+		t.Fatalf("remove staging file: %v", err)
+	}
+
+	// fresh: opened, no bytes, no file.
+	fresh.sid = h.OpenUpload(t, ctx, fresh.file, 1).GetSessionId()
+
+	// tail: bytes on disk beyond the durable offset -> truncate.
+	tail.sid = h.OpenUpload(t, ctx, tail.file, 1).GetSessionId()
+	h.UploadRange(t, ctx, tail.sid, tail.file, 0, 2*lcChunk)
+	h.FailNextOffsetCommit()
+	if _, err := h.SendChunk(ctx, tail.sid, tail.file, 2*lcChunk, 3*lcChunk); err == nil {
+		t.Fatal("chunk acknowledged although the offset commit failed")
+	}
+	tail.wantOffset = 2 * lcChunk
+
+	return []*uploading{clean, tail, short, missing, fresh}
+}
+
+func (h *Harness) Snapshot(t *testing.T, ctx context.Context, sids []string, files []TestFile) stateSnapshot {
+	t.Helper()
+	s := stateSnapshot{Sessions: map[string]string{}, Versions: map[string]string{}, Files: map[string]string{}}
+	for _, sid := range sids {
+		sess := h.Session(t, sid)
+		s.Sessions[sid] = fmt.Sprintf("%s offset=%d", sess.State, sess.DurableOffset)
+	}
+	for _, f := range files {
+		v, err := h.DecoratedRepos.Versions.GetLatest(ctx, h.SourceID, f.Path)
+		if errors.Is(err, repository.ErrNotFound) {
+			s.Versions[f.Path] = "none"
+			continue
+		}
+		if err != nil {
+			t.Fatalf("latest version of %s: %v", f.Path, err)
+		}
+		c, err := h.DecoratedRepos.ContentObjects.GetBySHA256(ctx, v.ContentSHA256)
+		if err != nil {
+			t.Fatalf("content object for %s: %v", f.Path, err)
+		}
+		s.Versions[f.Path] = fmt.Sprintf("%s gen=%d sha=%x key=%s",
+			v.ID, v.ObservationGeneration, v.ContentSHA256[:4], c.ObjectKey)
+	}
+	entries, err := h.Staging.FS.List()
+	if err != nil {
+		t.Fatalf("list staging: %v", err)
+	}
+	for _, e := range entries {
+		s.Files[e.SessionID] = h.StagingDigest(t, e.SessionID)
+	}
+	return s
+}
+
 // CountPuts counts real S3 uploads made by the server.
 func (h *Harness) CountPuts() *atomic.Int32 {
 	var n atomic.Int32
@@ -577,6 +741,7 @@ func (h *Harness) CountPuts() *atomic.Int32 {
 	}
 	return &n
 }
+
 
 // TestFile is a payload with its precomputed digest.
 type TestFile struct {

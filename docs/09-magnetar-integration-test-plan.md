@@ -126,7 +126,7 @@ Test recovery as a system operation. Do not only assert that the recovery functi
 | IT-22 | Restart with several incomplete `UPLOADING` sessions | Every session is recovered according to its durable state. |
 | IT-23 | Restart with `STAGED` sessions | Staged work remains available for promotion. |
 | IT-24 | Restart with already `COMMITTED` sessions | Committed records remain unchanged. |
-| IT-25 | Restart with orphan staging files | Eligible orphan files are identified and removed according to recovery policy. |
+| IT-25 | Restart with orphan staging files | Eligible orphan files are identified and removed according to recovery policy. Unknown files aren't touched |
 | IT-26 | Run recovery twice consecutively | The second run makes no harmful changes. |
 | IT-27 | Recovery encounters filesystem errors | Startup fails safely rather than accepting inconsistent state. |
 | IT-28 | Recovery encounters database errors | Startup does not silently proceed as if recovery succeeded. |
