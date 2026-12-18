@@ -12,6 +12,7 @@ import (
 	// "github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
+
 type StagingCleanupCandidate struct {
 	ID    string
 	State ingestion.UploadState
@@ -29,11 +30,12 @@ type Config struct {
 }
 
 type Worker struct {
-	repo    Repository
-	storage staging.Storage
-	logger  *slog.Logger
-	config  Config
-	now     func() time.Time
+	repo         Repository
+	storage      staging.Storage
+	logger       *slog.Logger
+	config       Config
+	now          func() time.Time
+	releaseQuota func(int64) error
 }
 
 func New(
@@ -41,6 +43,7 @@ func New(
 	storage staging.Storage,
 	logger *slog.Logger,
 	config Config,
+	releaseQuota func(int64) error,
 ) (*Worker, error) {
 	if repo == nil {
 		return nil, errors.New("nil cleanup repository")
@@ -67,6 +70,7 @@ func New(
 		logger:  logger,
 		config:  config,
 		now:     time.Now,
+		releaseQuota: releaseQuota,
 	}, nil
 }
 
@@ -162,6 +166,23 @@ func (w *Worker) cleanupStaging(
 			if err := ctx.Err(); err != nil {
 				return errors.Join(passErr, err)
 			}
+			file, err := w.storage.Open(candidate.ID)
+			if err != nil {
+				if !errors.Is(err, staging.ErrStagingFileMissing) {
+					return errors.Join(passErr, err)
+				}
+			} else {
+				defer file.Close()
+			}
+
+			var fileSize int64
+			if err == nil {
+				info, statErr := file.Stat()
+				if statErr != nil {
+					return errors.Join(passErr, err)
+				}
+				fileSize = info.Size()
+			}
 
 			if err := w.storage.Remove(candidate.ID); err != nil {
 				w.logger.Error(
@@ -173,6 +194,7 @@ func (w *Worker) cleanupStaging(
 				passErr = errors.Join(passErr, err)
 				continue
 			}
+			_ = w.releaseQuota(fileSize)
 
 			if err := w.repo.MarkStagingDeleted(
 				ctx,

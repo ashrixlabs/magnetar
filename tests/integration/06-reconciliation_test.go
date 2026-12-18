@@ -275,6 +275,7 @@ func TestReconciliationReportsOrphansPerGraceRule(t *testing.T) {
 	step := stepper(t)
 	control := NewRandomFile(t, "docs/rc-control.bin", 40_003)
 	orphan := NewRandomFile(t, "docs/rc-orphan.bin", 20_011) // only its bytes and digest are used
+	h.CleanupObject(t, orphan)
 	var keyControl, keyOrphan string
 
 	step("commit_a_control_and_plant_an_object_without_a_database_record", func(t *testing.T) {

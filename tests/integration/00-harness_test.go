@@ -99,8 +99,8 @@ func setEnvDefault(key, val string) {
 
 func NewHarness(t *testing.T) *Harness {
 	t.Helper()
-	// setEnvDefault("MAGNETAR_TEST_DATABASE_URL", "postgres://postgres:12345678@localhost:5432/magnetar_test?sslmode=disable")
-	setEnvDefault("MAGNETAR_TEST_DATABASE_URL", "")
+	setEnvDefault("MAGNETAR_TEST_DATABASE_URL", "postgres://postgres:12345678@localhost:5432/magnetar_test?sslmode=disable")
+	// setEnvDefault("MAGNETAR_TEST_DATABASE_URL", "")
 	setEnvDefault("MAGNETAR_TEST_S3_ENDPOINT", "http://localhost:9000")
 	setEnvDefault("MAGNETAR_TEST_S3_BUCKET", "magnetar-test")
 	setEnvDefault("MAGNETAR_TEST_S3_ACCESS_KEY", "admin")
@@ -780,24 +780,6 @@ func (h *Harness) CleanupCandidates(t *testing.T, ctx context.Context) map[strin
 	return ids
 }
 
-// countCleanupPasses counts cleanup passes (first page) and follow-up pages.
-// Call it BEFORE h.startServer so the worker never reads the hook while it is
-// being assigned.
-func countCleanupPasses(h *Harness) (passes, pages *atomic.Int32) {
-	passes, pages = new(atomic.Int32), new(atomic.Int32)
-	repo := h.DecoratedRepos.UploadSessions
-	real := repo.UploadSessionRepository
-	repo.ListStagingCleanupCandidatesFn = func(ctx context.Context, olderThan time.Time, afterID string, limit int) ([]cleanup.StagingCleanupCandidate, error) {
-		if afterID == "" {
-			passes.Add(1)
-		} else {
-			pages.Add(1)
-		}
-		return real.ListStagingCleanupCandidates(ctx, olderThan, afterID, limit)
-	}
-	return passes, pages
-}
-
 // CleanedUp: staging file gone AND the deletion recorded in the database.
 func (h *Harness) CleanedUp(t *testing.T, ctx context.Context, sid string) bool {
 	t.Helper()
@@ -842,6 +824,46 @@ func (h *Harness) PlantCorruptKeepingMetadata(t *testing.T, ctx context.Context,
 	}
 	return bad
 }
+
+type testAgent struct{ id, sourceID, cred string }
+
+func (h *Harness) newAgent(t *testing.T, name string) testAgent {
+	t.Helper()
+	issued, err := agent.NewAgentService(h.Database.Repositories().Agents, h.Cfg.Agent).
+		Create(context.Background(), name)
+	if err != nil {
+		t.Fatalf("create agent %s: %v", name, err)
+	}
+	source := h.Database.SeedSource(t, issued.ID, 0)
+	return testAgent{id: issued.ID, sourceID: source.ID, cred: issued.CredentialText}
+}
+
+func (h *Harness) ctxAs(t *testing.T, cred string) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	t.Cleanup(cancel)
+	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+cred)
+}
+
+
+// countCleanupPasses counts cleanup passes (first page) and follow-up pages.
+// Call it BEFORE h.startServer so the worker never reads the hook while it is
+// being assigned.
+func countCleanupPasses(h *Harness) (passes, pages *atomic.Int32) {
+	passes, pages = new(atomic.Int32), new(atomic.Int32)
+	repo := h.DecoratedRepos.UploadSessions
+	real := repo.UploadSessionRepository
+	repo.ListStagingCleanupCandidatesFn = func(ctx context.Context, olderThan time.Time, afterID string, limit int) ([]cleanup.StagingCleanupCandidate, error) {
+		if afterID == "" {
+			passes.Add(1)
+		} else {
+			pages.Add(1)
+		}
+		return real.ListStagingCleanupCandidates(ctx, olderThan, afterID, limit)
+	}
+	return passes, pages
+}
+
 
 // TestFile is a payload with its precomputed digest.
 type TestFile struct {

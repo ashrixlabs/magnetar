@@ -236,7 +236,7 @@ func cleanupWorker(
 		Interval:     time.Hour,
 		StagingGrace: grace,
 		BatchSize:    batchSize,
-	})
+	}, func(i int64) error { return nil })
 	if err != nil {
 		t.Fatalf("create cleanup worker: %v", err)
 	}

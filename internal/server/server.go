@@ -138,21 +138,6 @@ func NewServerWithDependencies(
 		"staging_bytes", recoveryResult.TotalStagingBytes,
 	)
 
-	cleanupWorker, err := cleanup.New(
-		repositories.UploadSessions,
-		deps.Staging,
-		logger,
-		cleanup.Config{
-			Interval:     cfg.Background.CleanupInterval.Value(),
-			StagingGrace: tuning.CleanupStagingGrace,
-			BatchSize:    tuning.CleanupBatchSize,
-		},
-	)
-
-	if err != nil {
-		return nil, fmt.Errorf("initialize staging cleanup worker: %w", err)
-	}
-
 	var reconciler *reconciliation.Runner
 	if !opts.DisableReconciliation {
 		reconciliationService, err := reconciliation.New(
@@ -204,6 +189,22 @@ func NewServerWithDependencies(
 
 	if err != nil {
 		return nil, fmt.Errorf("staging quota storage: %w", err)
+	}
+
+	cleanupWorker, err := cleanup.New(
+		repositories.UploadSessions,
+		deps.Staging,
+		logger,
+		cleanup.Config{
+			Interval:     cfg.Background.CleanupInterval.Value(),
+			StagingGrace: tuning.CleanupStagingGrace,
+			BatchSize:    tuning.CleanupBatchSize,
+		},
+		stagingQuota.Release,
+	)
+
+	if err != nil {
+		return nil, fmt.Errorf("initialize staging cleanup worker: %w", err)
 	}
 
 	// Upload Commit Service (Staged to committed)
