@@ -590,20 +590,6 @@ func TestRestartAfterPartialCleanupRediscoversRemainingWork(t *testing.T) {
 
 	h.startServer(t, lis)
 
-	// To get the cleanup candidates
-	cleanupCandidates := func(ctx context.Context, h *Harness) map[string]bool {
-		repo := h.DecoratedRepos.UploadSessions.UploadSessionRepository
-		got, err := repo.ListStagingCleanupCandidates(ctx, time.Now().Add(time.Hour), "", 1000)
-		if err != nil {
-			t.Fatalf("list cleanup candidates: %v", err)
-		}
-		ids := map[string]bool{}
-		for _, c := range got {
-			ids[c.ID] = true
-		}
-		return ids
-	}
-
 	step("commit_three_sessions_with_cleanup_faults_armed", func(t *testing.T) {
 		for i, f := range files {
 			sids[i] = h.UploadAll(t, ctx, f)
@@ -619,7 +605,7 @@ func TestRestartAfterPartialCleanupRediscoversRemainingWork(t *testing.T) {
 
 	step("cleanup_is_left_half_done", func(t *testing.T) {
 		Eventually(t, 10*time.Second, "A fully cleaned, C file gone, B file kept", func() bool {
-			cand := cleanupCandidates(ctx, h)
+			cand := h.CleanupCandidates(t, ctx)
 			return !cand[sids[0]] && cand[sids[1]] && cand[sids[2]] &&
 				h.StagingDigest(t, sids[0]) == "absent" &&
 				h.StagingDigest(t, sids[1]) != "absent" &&
@@ -630,7 +616,7 @@ func TestRestartAfterPartialCleanupRediscoversRemainingWork(t *testing.T) {
 	step("restart_rediscovers_and_finishes_the_remaining_cleanup", func(t *testing.T) {
 		h.Restart(t) // fresh decorators: the faults are gone, cleanup config stays fast
 		Eventually(t, 10*time.Second, "no cleanup candidates or staging files left", func() bool {
-			cand := cleanupCandidates(ctx, h)
+			cand := h.CleanupCandidates(t, ctx)
 			for _, sid := range sids {
 				if cand[sid] || h.StagingDigest(t, sid) != "absent" {
 					return false

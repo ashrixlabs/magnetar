@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
@@ -833,5 +835,63 @@ func TestValidateSessionID(t *testing.T) {
 				t.Fatalf("unexpected validation error: %v", err)
 			}
 		})
+	}
+}
+
+
+func TestFilesystem_TotalSizeDoesNotCloseDescriptorsItDoesNotOwn(t *testing.T) {
+	storage, err := NewFilesystem(filepath.Join(t.TempDir(), "staging"))
+	if err != nil {
+		t.Fatalf("NewFilesystem: %v", err)
+	}
+	t.Cleanup(func() { _ = storage.Close() })
+
+	for range 20 {
+		if _, err := storage.TotalSize(); err != nil {
+			t.Fatalf("TotalSize: %v", err)
+		}
+	}
+
+	// The next descriptor opened reuses a number TotalSize used to hold.
+	f, err := storage.Create(uuid.NewString())
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+
+	// Run any finalizers TotalSize left behind.
+	for range 5 {
+		runtime.GC()
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	if _, err := f.WriteAt([]byte("still open"), 0); err != nil {
+		t.Fatalf("descriptor was closed behind our back: %v", err)
+	}
+	if err := f.Sync(); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+}
+
+func TestFilesystem_TotalSizeIsRepeatable(t *testing.T) {
+	storage, err := NewFilesystem(filepath.Join(t.TempDir(), "staging"))
+	if err != nil {
+		t.Fatalf("NewFilesystem: %v", err)
+	}
+	t.Cleanup(func() { _ = storage.Close() })
+
+	f, err := storage.Create(uuid.NewString())
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := f.WriteAt(make([]byte, 100), 0); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_ = f.Close()
+
+	for i := range 3 {
+		if got, err := storage.TotalSize(); err != nil || got != 100 {
+			t.Fatalf("TotalSize call %d = %d, %v; want 100", i+1, got, err)
+		}
 	}
 }

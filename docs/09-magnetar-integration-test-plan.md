@@ -142,7 +142,7 @@ Test cleanup independently and as part of the running server.
 
 | ID | Scenario | Expected outcome |
 |---|---|---|
-| IT-30 | An `UPLOADING` session expires | The session expires and its staging data is eventually removed. |
+| IT-30 | An `UPLOADING` session expires | The session expires and its staging data is eventually removed. Eventual retry of that same file(rel_path, source) by same agent must increase the generation number for it to be uploaded |
 | IT-31 | A `STAGED` session is encountered by cleanup | Staging data required for promotion is protected. |
 | IT-32 | A terminal session still has staging data | Data is removed after the configured grace period. |
 | IT-33 | File deletion succeeds but the DB deletion-marker update fails | The next cleanup pass retries safely. |

@@ -18,6 +18,7 @@ import (
 	"uuid"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
+	"github.com/ashrixlabs/magnetar/internal/background/cleanup"
 	"github.com/ashrixlabs/magnetar/internal/config"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/repository"
@@ -130,7 +131,7 @@ func NewHarness(t *testing.T) *Harness {
 		DecoratedRepos: decoratedRepos,
 		Staging:        stg,
 		StagingDec:     stg.Decorator(),
-		srvOpts: server.Options{DisableReconciliation: true},
+		srvOpts:        server.Options{DisableReconciliation: false},
 	}
 
 	h.stopServer = func() error { return nil }
@@ -145,10 +146,9 @@ func NewHarness(t *testing.T) *Harness {
 		}
 	})
 
-
 	// Register an agent through the real credential service so the gRPC
 	// auth interceptor accepts the bearer token.
-	ctx, cancel := context.WithTimeout(t.Context(), 10 * time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	issued, err := agent.NewAgentService(db.Repositories().Agents, cfg.Agent).Create(ctx, "e2e-agent")
 	if err != nil {
@@ -647,6 +647,14 @@ func (h *Harness) VerifyCommitted(t *testing.T, ctx context.Context, sid string,
 	}
 }
 
+func (h *Harness) CommitFile(t *testing.T, ctx context.Context, f TestFile) string {
+	t.Helper()
+	h.CleanupObject(t, f)
+	sid := h.UploadAll(t, ctx, f)
+	h.FinishAndVerify(t, ctx, sid, f, 1)
+	return sid
+}
+
 func (h *Harness) TruncateStaging(t *testing.T, sid string, n int64) {
 	t.Helper()
 	f, err := h.Staging.FS.Open(sid)
@@ -742,6 +750,56 @@ func (h *Harness) CountPuts() *atomic.Int32 {
 		return h.Objects.Put(ctx, key, body, size, hash)
 	}
 	return &n
+}
+
+func (h *Harness) CleanupCandidates(t *testing.T, ctx context.Context) map[string]bool {
+	repo := h.DecoratedRepos.UploadSessions.UploadSessionRepository
+	got, err := repo.ListStagingCleanupCandidates(ctx, time.Now().Add(time.Hour), "", 1000)
+	if err != nil {
+		t.Fatalf("list cleanup candidates: %v", err)
+	}
+	ids := map[string]bool{}
+	for _, c := range got {
+		ids[c.ID] = true
+	}
+	return ids
+}
+
+// countCleanupPasses counts cleanup passes (first page) and follow-up pages.
+// Call it BEFORE h.startServer so the worker never reads the hook while it is
+// being assigned.
+func countCleanupPasses(h *Harness) (passes, pages *atomic.Int32) {
+	passes, pages = new(atomic.Int32), new(atomic.Int32)
+	repo := h.DecoratedRepos.UploadSessions
+	real := repo.UploadSessionRepository
+	repo.ListStagingCleanupCandidatesFn = func(ctx context.Context, olderThan time.Time, afterID string, limit int) ([]cleanup.StagingCleanupCandidate, error) {
+		if afterID == "" {
+			passes.Add(1)
+		} else {
+			pages.Add(1)
+		}
+		return real.ListStagingCleanupCandidates(ctx, olderThan, afterID, limit)
+	}
+	return passes, pages
+}
+
+// CleanedUp: staging file gone AND the deletion recorded in the database.
+func (h *Harness) CleanedUp(t *testing.T, ctx context.Context, sid string) bool {
+	t.Helper()
+	return h.StagingDigest(t, sid) == "absent" && !h.CleanupCandidates(t, ctx)[sid]
+}
+
+func (h *Harness) CorruptStaging(t *testing.T, sid string, f TestFile, off int64) {
+	t.Helper()
+	file, err := h.Staging.FS.Open(sid)
+	if err != nil {
+		t.Fatalf("open staging file: %v", err)
+	}
+	if _, err := file.WriteAt([]byte{f.Data[off] ^ 0xFF}, off); err != nil {
+		t.Fatalf("corrupt staging file: %v", err)
+	}
+	_ = file.Sync()
+	_ = file.Close()
 }
 
 // TestFile is a payload with its precomputed digest.

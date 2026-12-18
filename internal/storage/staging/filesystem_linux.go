@@ -278,25 +278,103 @@ func (s *Filesystem) Close() error {
 	return nil
 }
 
+
+// func (s *Filesystem) TotalSize() (int64, error) {
+// 	if s.closed {
+// 		return 0, ErrClosed
+// 	}
+
+// 	// Duplicate the directory descriptor so this operation does not
+// 	// interfere with other operations using the original descriptor.
+// 	fd, err := unix.Dup(s.dirFD)
+// 	if err != nil {
+// 		return 0, fmt.Errorf("duplicate staging directory fd: %w", err)
+// 	}
+// 	defer unix.Close(fd)
+
+// 	file := os.NewFile(uintptr(fd), "staging")
+// 	if file == nil {
+// 		return 0, errors.New("create staging directory handle")
+// 	}
+
+// 	entries, err := file.ReadDir(-1)
+// 	if err != nil {
+// 		return 0, fmt.Errorf("read staging directory: %w", err)
+// 	}
+
+// 	var total int64
+
+// 	for _, entry := range entries {
+// 		name := entry.Name()
+
+// 		// sessionID := strings.TrimSuffix(name, ".part")
+
+// 		// if name != sessionID+".part" {
+// 		// 	return 0, fmt.Errorf("invalid staging entry %q: unexpected filename", name)
+// 		// }
+
+// 		// if err := validateSessionID(sessionID); err != nil {
+// 		// 	return 0, fmt.Errorf("invalid staging entry %q: %w", name, err)
+// 		// }
+
+// 		var stat unix.Stat_t
+// 		if err := unix.Fstatat(
+// 			s.dirFD,
+// 			name,
+// 			&stat,
+// 			unix.AT_SYMLINK_NOFOLLOW,
+// 		); err != nil {
+// 			return 0, fmt.Errorf("stat staging entry %q: %w", name, err)
+// 		}
+
+// 		if stat.Mode&unix.S_IFMT != unix.S_IFREG {
+// 			return 0, fmt.Errorf(
+// 				"%w: %s",
+// 				ErrNotRegularFile,
+// 				name,
+// 			)
+// 		}
+
+// 		if stat.Size < 0 {
+// 			return 0, fmt.Errorf("negative staging file size: %s", name)
+// 		}
+
+// 		if stat.Size > math.MaxInt64-total {
+// 			return 0, errors.New("staging size exceeds int64 capacity")
+// 		}
+
+// 		total += stat.Size
+// 	}
+
+// 	return total, nil
+// }
+
 func (s *Filesystem) TotalSize() (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	if s.closed {
 		return 0, ErrClosed
 	}
 
-	// Duplicate the directory descriptor so this operation does not
-	// interfere with other operations using the original descriptor.
-	fd, err := unix.Dup(s.dirFD)
+	// Open "." relative to dirFD, as List does. The previous version dup'd
+	// dirFD, closed the dup with unix.Close AND wrapped it in an os.File, whose
+	// finalizer later closed the same descriptor NUMBER again, by then reused by
+	// an unrelated file or socket. A dup also shares the directory offset.
+	fd, err := unix.Openat(
+		s.dirFD,
+		".",
+		unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW,
+		0,
+	)
 	if err != nil {
-		return 0, fmt.Errorf("duplicate staging directory fd: %w", err)
-	}
-	defer unix.Close(fd)
-
-	file := os.NewFile(uintptr(fd), "staging")
-	if file == nil {
-		return 0, errors.New("create staging directory handle")
+		return 0, fmt.Errorf("open staging directory for sizing: %w", err)
 	}
 
-	entries, err := file.ReadDir(-1)
+	dir := os.NewFile(uintptr(fd), "staging")
+	defer dir.Close() // the only owner of fd
+
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return 0, fmt.Errorf("read staging directory: %w", err)
 	}
@@ -306,32 +384,13 @@ func (s *Filesystem) TotalSize() (int64, error) {
 	for _, entry := range entries {
 		name := entry.Name()
 
-		// sessionID := strings.TrimSuffix(name, ".part")
-
-		// if name != sessionID+".part" {
-		// 	return 0, fmt.Errorf("invalid staging entry %q: unexpected filename", name)
-		// }
-
-		// if err := validateSessionID(sessionID); err != nil {
-		// 	return 0, fmt.Errorf("invalid staging entry %q: %w", name, err)
-		// }
-
 		var stat unix.Stat_t
-		if err := unix.Fstatat(
-			s.dirFD,
-			name,
-			&stat,
-			unix.AT_SYMLINK_NOFOLLOW,
-		); err != nil {
+		if err := unix.Fstatat(s.dirFD, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			return 0, fmt.Errorf("stat staging entry %q: %w", name, err)
 		}
 
 		if stat.Mode&unix.S_IFMT != unix.S_IFREG {
-			return 0, fmt.Errorf(
-				"%w: %s",
-				ErrNotRegularFile,
-				name,
-			)
+			return 0, fmt.Errorf("%w: %s", ErrNotRegularFile, name)
 		}
 
 		if stat.Size < 0 {
@@ -347,6 +406,7 @@ func (s *Filesystem) TotalSize() (int64, error) {
 
 	return total, nil
 }
+
 
 func stagingFilename(sessionID string) (string, error) {
 	id, err := uuid.Parse(sessionID)
