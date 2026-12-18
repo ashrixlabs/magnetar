@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -426,6 +427,20 @@ func (h *Harness) ObjectPresent(t *testing.T, ctx context.Context, f TestFile) b
 	return ok
 }
 
+func (h *Harness) ObjectBytes(t *testing.T, ctx context.Context, key string) []byte {
+	t.Helper()
+	body, err := h.Objects.Get(ctx, key)
+	if err != nil {
+		t.Fatalf("get object %s: %v", key, err)
+	}
+	defer body.Close()
+	data, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatalf("read object %s: %v", key, err)
+	}
+	return data
+}
+
 // CleanupObject removes the content-addressed object when the test ends.
 func (h *Harness) CleanupObject(t *testing.T, f TestFile) {
 	key := h.ObjectKey(t, f)
@@ -631,7 +646,7 @@ func (h *Harness) VerifyCommitted(t *testing.T, ctx context.Context, sid string,
 	if err != nil {
 		t.Fatalf("content object: %v", err)
 	}
-	t.Cleanup(func() { _ = h.Objects.Delete(context.Background(), content.ObjectKey) })
+	h.t.Cleanup(func() { _ = h.Objects.Delete(context.Background(), content.ObjectKey) })
 
 	body, err := h.Objects.Get(ctx, content.ObjectKey)
 	if err != nil {
@@ -800,6 +815,32 @@ func (h *Harness) CorruptStaging(t *testing.T, sid string, f TestFile, off int64
 	}
 	_ = file.Sync()
 	_ = file.Close()
+}
+
+
+// PlantCorruptKeepingMetadata overwrites f's object with same-size corrupt
+// bytes whose metadata still claims the correct digest. Put uploads, then fails
+// its own post-upload verification, but leaves the object in place.
+func (h *Harness) PlantCorruptKeepingMetadata(t *testing.T, ctx context.Context, f TestFile) []byte {
+	t.Helper()
+	key := h.ObjectKey(t, f)
+	bad := bytes.Clone(f.Data)
+	bad[len(bad)/2] ^= 0xFF
+	if _, err := h.Objects.Put(ctx, key, bytes.NewReader(bad), int64(len(bad)), f.SHA[:]); err == nil {
+		t.Log("Put accepted a body that does not match its claimed SHA-256")
+	}
+
+	info, err := h.Objects.Head(ctx, key)
+	if err != nil {
+		t.Fatalf("planting precondition: head: %v", err)
+	}
+	if info.SHA256 != hex.EncodeToString(f.SHA[:]) || info.Size != int64(len(bad)) {
+		t.Fatalf("planting precondition: metadata = %s/%d, want the original digest and size", info.SHA256, info.Size)
+	}
+	if !bytes.Equal(h.ObjectBytes(t, ctx, key), bad) {
+		t.Fatal("planting precondition: stored bytes are not the corrupt bytes")
+	}
+	return bad
 }
 
 // TestFile is a payload with its precomputed digest.

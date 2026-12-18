@@ -230,15 +230,15 @@ The full list is a scenario inventory, not a requirement to implement all 61 tes
 
 Implement first:
 
-- [ ] IT-01 — Complete ingestion.
-- [ ] IT-02 — Multiple files and versions.
-- [ ] IT-04 — Lost chunk response.
-- [ ] IT-05 — Server restart during upload.
-- [ ] IT-06 — Failure before DB offset commit.
-- [ ] IT-13 — Corrupted staged content.
-- [ ] IT-17 — S3 succeeds, DB fails.
-- [ ] IT-18 — Crash after S3 upload.
-- [ ] IT-21 — Concurrent promotion.
+- [x] IT-01 — Complete ingestion.
+- [x] IT-02 — Multiple files and versions.
+- [x] IT-04 — Lost chunk response.
+- [x] IT-05 — Server restart during upload.
+- [x] IT-06 — Failure before DB offset commit.
+- [x] IT-13 — Corrupted staged content.
+- [x] IT-17 — S3 succeeds, DB fails.
+- [x] IT-18 — Crash after S3 upload.
+- [x] IT-21 — Concurrent promotion.
 
 ## Phase 2 — Recovery and cleanup
 

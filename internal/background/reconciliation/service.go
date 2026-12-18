@@ -252,6 +252,16 @@ func (s *Service) checkDatabaseObject(
 			object.ContentSha256,
 			object.SizeBytes,
 		)
+
+		if errors.Is(err, s3.ErrObjectIntegrityConflict) {
+			return s.report(ctx, result, Issue{
+				Kind:      IssueObjectHashMismatch,
+				ObjectKey: object.ObjectKey,
+				SHA256:    digestHex,
+				Detail:    "content object hash mismatch",
+			})
+		}
+
 		if err != nil {
 			return fmt.Errorf(
 				"verify database object %q: %w",
