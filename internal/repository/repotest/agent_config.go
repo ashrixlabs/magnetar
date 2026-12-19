@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
-	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/google/uuid"
@@ -52,7 +51,7 @@ func createAgentConfigTestAgent(
 	return agentID
 }
 
-func assertConfigName(t *testing.T, config management.AgentConfig, expected string) {
+func assertConfigName(t *testing.T, config agent.AgentConfig, expected string) {
 	t.Helper()
 
 	var got struct {

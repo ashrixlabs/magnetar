@@ -54,6 +54,7 @@ func TestPostgresRepositories_Compliance(t *testing.T) {
 				UploadSessions: postgres.NewUploadSessionRepo(db),
 				ContentObjects: postgres.NewContentObjectRepo(db),
 				Versions:       postgres.NewIngestedVersionRepo(db),
+				Ping:           db.Ping,
 			},
 
 			DeleteSeededAgent: func(ctx context.Context, id string) error {

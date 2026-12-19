@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
-	"github.com/ashrixlabs/magnetar/internal/management"
 	magnetarv1 "github.com/ashrixlabs/magnetar/proto/gen"
 
 	"google.golang.org/grpc/codes"
@@ -15,8 +14,8 @@ import (
 )
 
 type mockManagementService struct {
-	heartbeatResult management.HeartbeatResult
-	configResult    management.ConfigResult
+	heartbeatResult agent.HeartbeatResult
+	configResult    agent.ConfigResult
 
 	heartbeatAgentID string
 	configAgentID    string
@@ -30,7 +29,7 @@ func (m *mockManagementService) Heartbeat(
 	_ context.Context,
 	agentID string,
 	appliedRevision int64,
-) (management.HeartbeatResult, error) {
+) (agent.HeartbeatResult, error) {
 	m.heartbeatAgentID = agentID
 	return m.heartbeatResult, m.heartbeatErr
 }
@@ -39,7 +38,7 @@ func (m *mockManagementService) GetConfig(
 	_ context.Context,
 	agentID string,
 	revision int64,
-) (management.ConfigResult, error) {
+) (agent.ConfigResult, error) {
 	m.configAgentID = agentID
 	m.knownRevision = revision
 	return m.configResult, m.configErr
@@ -56,7 +55,7 @@ func TestManagementHandler_Heartbeat(t *testing.T) {
 	now := time.Date(2026, 11, 29, 6, 0, 0, 0, time.UTC)
 
 	service := &mockManagementService{
-		heartbeatResult: management.HeartbeatResult{
+		heartbeatResult: agent.HeartbeatResult{
 			ServerTime:           now,
 			LatestConfigRevision: 7,
 		},
@@ -115,7 +114,7 @@ func TestManagementHandler_GetConfig(t *testing.T) {
     }`)
 
 	service := &mockManagementService{
-		configResult: management.ConfigResult{
+		configResult: agent.ConfigResult{
 			Revision:    5,
 			Config:      config,
 			UpdatedAt:   time.Now(),
@@ -161,7 +160,7 @@ func TestManagementHandler_GetConfig(t *testing.T) {
 
 func TestManagementHandler_GetConfigNotModified(t *testing.T) {
 	service := &mockManagementService{
-		configResult: management.ConfigResult{
+		configResult: agent.ConfigResult{
 			Revision:    5,
 			NotModified: true,
 		},

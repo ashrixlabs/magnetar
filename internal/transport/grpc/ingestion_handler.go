@@ -21,11 +21,11 @@ type IngestionUploadService interface {
 
 type IngestionHandler struct {
 	pb.UnimplementedIngestionServiceServer
-	ingestionService IngestionUploadService
+	IngestionService IngestionUploadService
 }
 
 func NewIngestionHandler(ingestionService IngestionUploadService) *IngestionHandler {
-	return &IngestionHandler{ingestionService: ingestionService}
+	return &IngestionHandler{IngestionService: ingestionService}
 }
 
 func (h *IngestionHandler) OpenOrResumeUpload(ctx context.Context, req *pb.OpenOrResumeUploadRequest) (*pb.OpenOrResumeUploadResponse, error) {
@@ -54,7 +54,7 @@ func (h *IngestionHandler) OpenOrResumeUpload(ctx context.Context, req *pb.OpenO
 		SourceCtimeNS:         req.GetSourceCtimeNs(),
 	}
 
-	result, err := h.ingestionService.OpenOrResumeUpload(ctx, domainReq)
+	result, err := h.IngestionService.OpenOrResumeUpload(ctx, domainReq)
 	if err != nil {
 		return nil, mapUploadError(err)
 	}
@@ -72,7 +72,7 @@ func (h *IngestionHandler) UploadChunk(ctx context.Context, req *pb.UploadChunkR
 		return nil, status.Error(codes.Unauthenticated, "unauthenticated")
 	}
 
-	result, err := h.ingestionService.UploadChunk(
+	result, err := h.IngestionService.UploadChunk(
 		ctx,
 		ingestion.UploadChunkParams{
 			AgentID:   principal.AgentID,
@@ -101,7 +101,7 @@ func (h *IngestionHandler) FinalizeUpload(ctx context.Context, req *pb.FinalizeU
 		return nil, status.Error(codes.Unauthenticated, "unauthenticated")
 	}
 
-	err = h.ingestionService.FinalizeUpload(ctx, ingestion.FinalizeUploadParams{
+	err = h.IngestionService.FinalizeUpload(ctx, ingestion.FinalizeUploadParams{
 		AgentID:   principal.AgentID,
 		SessionID: req.GetUploadSessionId(),
 	})

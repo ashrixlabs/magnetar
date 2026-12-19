@@ -12,7 +12,6 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
-	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 	"github.com/google/uuid"
@@ -66,8 +65,8 @@ func TestNewTestDB_FallbackAndDecorators(t *testing.T) {
 		t.Fatalf("UpdateLastSeen err = %v, want %v", err, injected)
 	}
 
-	dec.AgentConfigs.CreateRevisionFn = func(context.Context, string, json.RawMessage) (management.AgentConfig, error) {
-		return management.AgentConfig{}, injected
+	dec.AgentConfigs.CreateRevisionFn = func(context.Context, string, json.RawMessage) (agent.AgentConfig, error) {
+		return agent.AgentConfig{}, injected
 	}
 	if _, err := repos.AgentConfigs.CreateRevision(ctx, seededAgent.ID, json.RawMessage(`{"ok":true}`)); !errors.Is(err, injected) {
 		t.Fatalf("CreateRevision err = %v, want %v", err, injected)

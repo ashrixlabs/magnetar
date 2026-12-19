@@ -71,7 +71,11 @@ func newCredentialIssuer(ctx context.Context, cfg config.Config) (*agent.AgentSe
 		return &agent.AgentService{}, func() {}, fmt.Errorf("initialize repositories: %w", err)
 	}
 
-	agentService := agent.NewAgentService(repositories.Agents, cfg.Agent)
+	agentService := agent.NewAgentService(
+		repositories.Agents, 
+		repositories.AgentConfigs,
+		cfg.Agent.CredentialTTL.Value(),
+	)
 
 	return agentService, func() {
 		_ = closeDB()

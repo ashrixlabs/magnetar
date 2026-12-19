@@ -9,15 +9,14 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/background/cleanup"
 
-	// "github.com/ashrixlabs/magnetar/internal/reconciliation"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
-	"github.com/ashrixlabs/magnetar/internal/management"
 )
 
 // AgentRepository defines persistence operations for registered edge agents.
 type AgentRepository interface {
 	Create(ctx context.Context, params agent.CreateAgentParams, credentialHash []byte) (agent.Agent, error)
 	GetByID(ctx context.Context, id string) (agent.Agent, error)
+	List(ctx context.Context, filter agent.ListAgentsFilter) (agent.ListAgentsResult, error)
 	GetByCredentialHash(ctx context.Context, hash []byte) (agent.Agent, error)
 	RotateCredential(ctx context.Context, params agent.RotateAgentCredentialParams) error
 	UpdateLastSeen(ctx context.Context, id string, at time.Time) error
@@ -26,10 +25,11 @@ type AgentRepository interface {
 
 // AgentConfigRepository defines persistence operations for versioned agent configurations.
 type AgentConfigRepository interface {
-	GetApplied(ctx context.Context, agentID string) (management.AgentConfig, error)
-	GetLatest(ctx context.Context, agentID string) (management.AgentConfig, error)
-	GetRevision(ctx context.Context, agentID string, revision int64) (management.AgentConfig, error)
-	CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (management.AgentConfig, error)
+	GetApplied(ctx context.Context, agentID string) (agent.AgentConfig, error)
+	GetLatest(ctx context.Context, agentID string) (agent.AgentConfig, error)
+	GetRevision(ctx context.Context, agentID string, revision int64) (agent.AgentConfig, error)
+	ListRevisions(ctx context.Context, agentID string, limit int, cursor string) (agent.ListConfigRevisionsResult, error)
+	CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (agent.AgentConfig, error)
 	UpdateAppliedRevision(ctx context.Context, agentID string, appliedRevision int64) error
 }
 
@@ -37,14 +37,19 @@ type AgentConfigRepository interface {
 type SourceRepository interface {
 	Create(ctx context.Context, params agent.CreateSourceParams) error
 	GetByID(ctx context.Context, id string) (agent.Source, error)
+	List(ctx context.Context, filter agent.ListSourcesFilter) (agent.ListSourcesResult, error)
 	ListByAgent(ctx context.Context, agentID string) ([]agent.Source, error)
+	Update(ctx context.Context, params agent.UpdateSourceParams) (agent.Source, error)
 	ToggleEnabled(ctx context.Context, id string, enabled bool) error
+	Delete(ctx context.Context, id string) error
 }
 
 // UploadSessionRepository defines persistence operations for resumable file upload sessions.
 type UploadSessionRepository interface {
 	InitUpload(ctx context.Context, req ingestion.InitUploadRequest, now time.Time, sessionTTL time.Duration) (ingestion.InitUploadResult, error)
 	GetForUpload(ctx context.Context, params ingestion.GetUploadSessionParams) (ingestion.UploadSession, error)
+	GetByID(ctx context.Context, id string) (ingestion.UploadSession, error)
+	List(ctx context.Context, filter ingestion.ListUploadsFilter) (ingestion.ListUploadsResult, error)
 	AdvanceOffset(ctx context.Context, params ingestion.AdvanceUploadOffsetParams, now time.Time) error
 
 	MarkStaged(ctx context.Context, params ingestion.MarkUploadStagedParams, now time.Time) error
@@ -80,8 +85,10 @@ type ContentObjectRepository interface {
 // IngestedVersionRepository defines ledger operations for committed file versions.
 type IngestedVersionRepository interface {
 	Commit(ctx context.Context, params ingestion.CommitVersionParams) error
+	GetByID(ctx context.Context, id string) (ingestion.IngestedVersion, error)
 	GetLatest(ctx context.Context, sourceID, relativePath string) (ingestion.IngestedVersion, error)
 	ListByPath(ctx context.Context, sourceID, relativePath string, limit int) ([]ingestion.IngestedVersion, error)
+	List(ctx context.Context, filter ingestion.ListVersionsFilter) (ingestion.ListVersionsResult, error)
 }
 
 // Validate checks that all repository interfaces are wired.

@@ -1,7 +1,7 @@
 package agent
 
 import (
-	"context"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -13,6 +13,7 @@ var (
 	ErrAgentExpired      = errors.New("credential expired disabled")
 	ErrPrincipalNotFound = errors.New("authenticated principal not found")
 	ErrNotFound          = errors.New("not found")
+	ErrSourceInUse       = errors.New("source has historical versions or upload sessions")
 )
 
 type AgentStatus string
@@ -76,11 +77,76 @@ type Source struct {
 	UpdatedAt       time.Time
 }
 
-type AgentRepository interface {
-	Create(ctx context.Context, params CreateAgentParams, credentialHash []byte) (Agent, error)
-	GetByID(ctx context.Context, id string) (Agent, error)
-	GetByCredentialHash(ctx context.Context, hash []byte) (Agent, error)
-	RotateCredential(ctx context.Context, params RotateAgentCredentialParams) error
-	UpdateLastSeen(ctx context.Context, id string, at time.Time) error
-	SetStatus(ctx context.Context, id string, status AgentStatus) error
+type ListAgentsFilter struct {
+	Limit  int
+	Cursor string
+}
+
+type ListAgentsResult struct {
+	Items      []Agent
+	NextCursor string
+}
+
+type ListSourcesFilter struct {
+	AgentID  string
+	IsActive *bool
+	Limit    int
+	Cursor   string
+}
+
+type ListSourcesResult struct {
+	Items      []Source
+	NextCursor string
+}
+
+type UpdateSourceParams struct {
+	ID              string
+	Name            *string
+	RootPathLabel   *string
+	IsActive        *bool
+	ScanIntervalSec *int32
+	MaxFileBytes    *int64
+}
+
+
+
+
+
+type UploadState string
+
+const (
+	UploadStateUploading  UploadState = "UPLOADING"
+	UploadStateStaged     UploadState = "STAGED"
+	UploadStateCommitted  UploadState = "COMMITTED"
+	UploadStateRejected   UploadState = "REJECTED"
+	UploadStateExpired    UploadState = "EXPIRED"
+	UploadStateSuperseded UploadState = "SUPERSEDED"
+)
+
+var ErrKnownRevisionAhead = errors.New("known configuration revision is ahead of assigned revision")
+
+type HeartbeatResult struct {
+	ServerTime           time.Time
+	LatestConfigRevision int64
+}
+
+type ConfigResult struct {
+	Revision    int64
+	Config      json.RawMessage
+	UpdatedAt   time.Time
+	NotModified bool
+}
+
+type AgentConfig struct {
+	ID        string
+	AgentID   string
+	Revision  int64
+	Config    json.RawMessage
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type ListConfigRevisionsResult struct {
+	Items      []AgentConfig
+	NextCursor string
 }

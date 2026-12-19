@@ -41,6 +41,7 @@ func TestSQLiteRepositories_Compliance(t *testing.T) {
 				UploadSessions: sqlite.NewUploadSessionRepo(db),
 				ContentObjects: sqlite.NewContentObjectRepo(db),
 				Versions:       sqlite.NewIngestedVersionRepo(db),
+				Ping:           db.PingContext,
 			},
 			DeleteSeededAgent: func(ctx context.Context, id string) error {
 				_, err := db.ExecContext(

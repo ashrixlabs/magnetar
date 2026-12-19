@@ -99,8 +99,8 @@ func setEnvDefault(key, val string) {
 
 func NewHarness(t *testing.T) *Harness {
 	t.Helper()
-	setEnvDefault("MAGNETAR_TEST_DATABASE_URL", "postgres://postgres:12345678@localhost:5432/magnetar_test?sslmode=disable")
-	// setEnvDefault("MAGNETAR_TEST_DATABASE_URL", "")
+	// setEnvDefault("MAGNETAR_TEST_DATABASE_URL", "postgres://postgres:12345678@localhost:5432/magnetar_test?sslmode=disable")
+	setEnvDefault("MAGNETAR_TEST_DATABASE_URL", "")
 	setEnvDefault("MAGNETAR_TEST_S3_ENDPOINT", "http://localhost:9000")
 	setEnvDefault("MAGNETAR_TEST_S3_BUCKET", "magnetar-test")
 	setEnvDefault("MAGNETAR_TEST_S3_ACCESS_KEY", "admin")
@@ -151,7 +151,11 @@ func NewHarness(t *testing.T) *Harness {
 	// auth interceptor accepts the bearer token.
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	issued, err := agent.NewAgentService(db.Repositories().Agents, cfg.Agent).Create(ctx, "e2e-agent")
+	issued, err := agent.NewAgentService(
+		db.Repositories().Agents,
+		db.Repositories().AgentConfigs,
+		10*time.Hour,
+	).Create(ctx, "e2e-agent")
 	if err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
@@ -799,7 +803,6 @@ func (h *Harness) CorruptStaging(t *testing.T, sid string, f TestFile, off int64
 	_ = file.Close()
 }
 
-
 // PlantCorruptKeepingMetadata overwrites f's object with same-size corrupt
 // bytes whose metadata still claims the correct digest. Put uploads, then fails
 // its own post-upload verification, but leaves the object in place.
@@ -829,7 +832,11 @@ type testAgent struct{ id, sourceID, cred string }
 
 func (h *Harness) newAgent(t *testing.T, name string) testAgent {
 	t.Helper()
-	issued, err := agent.NewAgentService(h.Database.Repositories().Agents, h.Cfg.Agent).
+	issued, err := agent.NewAgentService(
+		h.Database.Repositories().Agents,
+		h.Database.Repositories().AgentConfigs,
+		1*time.Hour,
+	).
 		Create(context.Background(), name)
 	if err != nil {
 		t.Fatalf("create agent %s: %v", name, err)
@@ -844,7 +851,6 @@ func (h *Harness) ctxAs(t *testing.T, cred string) context.Context {
 	t.Cleanup(cancel)
 	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+cred)
 }
-
 
 // countCleanupPasses counts cleanup passes (first page) and follow-up pages.
 // Call it BEFORE h.startServer so the worker never reads the hook while it is
@@ -863,7 +869,6 @@ func countCleanupPasses(h *Harness) (passes, pages *atomic.Int32) {
 	}
 	return passes, pages
 }
-
 
 // TestFile is a payload with its precomputed digest.
 type TestFile struct {

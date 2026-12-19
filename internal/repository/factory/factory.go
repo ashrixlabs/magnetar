@@ -37,6 +37,7 @@ type Repositories struct {
 	UploadSessions UploadSessionRepository
 	ContentObjects ContentObjectRepository
 	Versions       IngestedVersionRepository
+	Ping           func(ctx context.Context) error
 }
 
 // Open initializes the configured database backend, applies migrations, and constructs repositories.
@@ -59,6 +60,7 @@ func Open(ctx context.Context, cfg config.DatabaseConfig, logger *slog.Logger) (
 			UploadSessions: postgres.NewUploadSessionRepo(db),
 			ContentObjects: postgres.NewContentObjectRepo(db),
 			Versions:       postgres.NewIngestedVersionRepo(db),
+			Ping:           db.Ping,
 		}
 
 		if err := repos.Validate(); err != nil {
@@ -84,6 +86,7 @@ func Open(ctx context.Context, cfg config.DatabaseConfig, logger *slog.Logger) (
 			UploadSessions: sqlite.NewUploadSessionRepo(db),
 			ContentObjects: sqlite.NewContentObjectRepo(db),
 			Versions:       sqlite.NewIngestedVersionRepo(db),
+			Ping:           db.PingContext,
 		}
 
 		if err := repos.Validate(); err != nil {

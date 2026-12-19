@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"uuid"
 
@@ -727,4 +728,109 @@ func scanUploadSession(row pgx.Row) (ingestion.UploadSession, error) {
 
 	s.State = ingestion.UploadState(state)
 	return s, nil
+}
+
+func (r *UploadSessionRepo) GetByID(ctx context.Context, id string) (ingestion.UploadSession, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT
+			id::text, agent_id::text, source_id::text, relative_path,
+			observation_generation, expected_size, expected_sha256,
+			source_mtime_ns, source_ctime_ns, durable_offset, staging_key,
+			state, last_error_code, last_error_message,
+			expires_at, created_at, updated_at
+		FROM upload_sessions
+		WHERE id = $1::uuid
+	`, id)
+
+	s, err := scanUploadSession(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ingestion.UploadSession{}, ingestion.ErrUploadSessionNotFound
+	}
+	if err != nil {
+		return ingestion.UploadSession{}, fmt.Errorf("get upload session: %w", err)
+	}
+	return s, nil
+}
+
+func (r *UploadSessionRepo) List(ctx context.Context, filter ingestion.ListUploadsFilter) (ingestion.ListUploadsResult, error) {
+	limit := repository.ClampLimit(filter.Limit)
+
+	var (
+		clauses []string
+		args    []any
+		argIdx  = 1
+	)
+	if filter.SourceID != "" {
+		clauses = append(clauses, fmt.Sprintf("source_id = $%d::uuid", argIdx))
+		args = append(args, filter.SourceID)
+		argIdx++
+	}
+	if filter.AgentID != "" {
+		clauses = append(clauses, fmt.Sprintf("agent_id = $%d::uuid", argIdx))
+		args = append(args, filter.AgentID)
+		argIdx++
+	}
+	if filter.Status != nil {
+		clauses = append(clauses, fmt.Sprintf("state = $%d", argIdx))
+		args = append(args, string(*filter.Status))
+		argIdx++
+	}
+	if filter.Cursor != "" {
+		t, id, err := repository.DecodeTimeIDCursor(filter.Cursor)
+		if err != nil {
+			return ingestion.ListUploadsResult{}, err
+		}
+		clauses = append(clauses, fmt.Sprintf("(created_at, id) < ($%d, $%d::uuid)", argIdx, argIdx+1))
+		args = append(args, t, id)
+		argIdx += 2
+	}
+
+	where := ""
+	if len(clauses) > 0 {
+		where = "WHERE " + strings.Join(clauses, " AND ")
+	}
+	args = append(args, limit+1)
+
+	query := fmt.Sprintf(`
+		SELECT
+			id::text, agent_id::text, source_id::text, relative_path,
+			observation_generation, expected_size, expected_sha256,
+			source_mtime_ns, source_ctime_ns, durable_offset, staging_key,
+			state, last_error_code, last_error_message,
+			expires_at, created_at, updated_at
+		FROM upload_sessions
+		%s
+		ORDER BY created_at DESC, id DESC
+		LIMIT $%d
+	`, where, argIdx)
+
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return ingestion.ListUploadsResult{}, fmt.Errorf("list upload sessions: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]ingestion.UploadSession, 0, limit)
+	for rows.Next() {
+		s, err := scanUploadSession(rows)
+		if err != nil {
+			return ingestion.ListUploadsResult{}, fmt.Errorf("scan upload session: %w", err)
+		}
+		items = append(items, s)
+	}
+	if err := rows.Err(); err != nil {
+		return ingestion.ListUploadsResult{}, fmt.Errorf("iterate upload sessions: %w", err)
+	}
+
+	var nextCursor string
+	if len(items) > limit {
+		items = items[:limit]
+		last := items[len(items)-1]
+		nextCursor = repository.EncodeTimeIDCursor(last.CreatedAt, last.ID)
+	}
+
+	return ingestion.ListUploadsResult{
+		Items:      items,
+		NextCursor: nextCursor,
+	}, nil
 }

@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"sync"
 	"time"
 
-	"github.com/ashrixlabs/magnetar/internal/management"
+	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 )
 
@@ -30,9 +31,9 @@ func wrapNotFound(operation string, err error) error {
 	return fmt.Errorf("%s: %w", operation, err)
 }
 
-func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (management.AgentConfig, error) {
+func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (agent.AgentConfig, error) {
 	var (
-		result     management.AgentConfig
+		result     agent.AgentConfig
 		configRaw  sql.NullString
 		createdRaw sql.NullString
 		updatedRaw sql.NullString
@@ -58,7 +59,7 @@ func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (manag
 		&updatedRaw,
 	)
 	if err != nil {
-		return management.AgentConfig{}, wrapNotFound("get applied agent config", err)
+		return agent.AgentConfig{}, wrapNotFound("get applied agent config", err)
 	}
 
 	if result.Revision == 0 {
@@ -67,7 +68,7 @@ func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (manag
 	}
 
 	if !configRaw.Valid {
-		return management.AgentConfig{}, fmt.Errorf(
+		return agent.AgentConfig{}, fmt.Errorf(
 			"agent %s references missing applied config revision %d",
 			agentID,
 			result.Revision,
@@ -78,7 +79,7 @@ func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (manag
 
 	createdAt, err := parseNullTime(createdRaw)
 	if err != nil {
-		return management.AgentConfig{}, fmt.Errorf("parse applied config created_at: %w", err)
+		return agent.AgentConfig{}, fmt.Errorf("parse applied config created_at: %w", err)
 	}
 	if createdAt != nil {
 		result.CreatedAt = *createdAt
@@ -86,7 +87,7 @@ func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (manag
 
 	updatedAt, err := parseNullTime(updatedRaw)
 	if err != nil {
-		return management.AgentConfig{}, fmt.Errorf("parse applied config updated_at: %w", err)
+		return agent.AgentConfig{}, fmt.Errorf("parse applied config updated_at: %w", err)
 	}
 	if updatedAt != nil {
 		result.UpdatedAt = *updatedAt
@@ -95,9 +96,9 @@ func (r *AgentConfigRepo) GetApplied(ctx context.Context, agentID string) (manag
 	return result, nil
 }
 
-func (r *AgentConfigRepo) GetLatest(ctx context.Context, agentID string) (management.AgentConfig, error) {
+func (r *AgentConfigRepo) GetLatest(ctx context.Context, agentID string) (agent.AgentConfig, error) {
 	var (
-		result     management.AgentConfig
+		result     agent.AgentConfig
 		configStr  string
 		createdRaw sql.NullString
 		updatedRaw sql.NullString
@@ -127,14 +128,14 @@ func (r *AgentConfigRepo) GetLatest(ctx context.Context, agentID string) (manage
 		&updatedRaw,
 	)
 	if err != nil {
-		return management.AgentConfig{}, wrapNotFound("get latest agent config", err)
+		return agent.AgentConfig{}, wrapNotFound("get latest agent config", err)
 	}
 
 	result.Config = json.RawMessage(configStr)
 
 	createdAt, err := parseNullTime(createdRaw)
 	if err != nil {
-		return management.AgentConfig{}, fmt.Errorf("parse latest config created_at: %w", err)
+		return agent.AgentConfig{}, fmt.Errorf("parse latest config created_at: %w", err)
 	}
 	if createdAt != nil {
 		result.CreatedAt = *createdAt
@@ -142,7 +143,7 @@ func (r *AgentConfigRepo) GetLatest(ctx context.Context, agentID string) (manage
 
 	updatedAt, err := parseNullTime(updatedRaw)
 	if err != nil {
-		return management.AgentConfig{}, fmt.Errorf("parse latest config updated_at: %w", err)
+		return agent.AgentConfig{}, fmt.Errorf("parse latest config updated_at: %w", err)
 	}
 	if updatedAt != nil {
 		result.UpdatedAt = *updatedAt
@@ -151,13 +152,13 @@ func (r *AgentConfigRepo) GetLatest(ctx context.Context, agentID string) (manage
 	return result, nil
 }
 
-func (r *AgentConfigRepo) GetRevision(ctx context.Context, agentID string, revision int64) (management.AgentConfig, error) {
+func (r *AgentConfigRepo) GetRevision(ctx context.Context, agentID string, revision int64) (agent.AgentConfig, error) {
 	if revision <= 0 {
-		return management.AgentConfig{}, errors.New("config revision must be greater than zero")
+		return agent.AgentConfig{}, errors.New("config revision must be greater than zero")
 	}
 
 	var (
-		result     management.AgentConfig
+		result     agent.AgentConfig
 		configStr  string
 		createdRaw string
 		updatedRaw string
@@ -175,30 +176,30 @@ func (r *AgentConfigRepo) GetRevision(ctx context.Context, agentID string, revis
 		&updatedRaw,
 	)
 	if err != nil {
-		return management.AgentConfig{}, wrapNotFound("get agent config revision", err)
+		return agent.AgentConfig{}, wrapNotFound("get agent config revision", err)
 	}
 
 	result.Config = json.RawMessage(configStr)
 
 	result.CreatedAt, err = parseTime(createdRaw)
 	if err != nil {
-		return management.AgentConfig{}, fmt.Errorf("parse config created_at: %w", err)
+		return agent.AgentConfig{}, fmt.Errorf("parse config created_at: %w", err)
 	}
 
 	result.UpdatedAt, err = parseTime(updatedRaw)
 	if err != nil {
-		return management.AgentConfig{}, fmt.Errorf("parse config updated_at: %w", err)
+		return agent.AgentConfig{}, fmt.Errorf("parse config updated_at: %w", err)
 	}
 
 	return result, nil
 }
 
-func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (management.AgentConfig, error) {
+func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (agent.AgentConfig, error) {
 	if err := repository.ValidateAgentConfig(config); err != nil {
-		return management.AgentConfig{}, err
+		return agent.AgentConfig{}, err
 	}
 
-	var result management.AgentConfig
+	var result agent.AgentConfig
 
 	err := withWriteTx(ctx, r.db, r.writeMu, func(tx *sql.Tx) error {
 		var appliedRevision int64
@@ -237,7 +238,7 @@ func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, co
 			return fmt.Errorf("insert agent config revision: %w", err)
 		}
 
-		result = management.AgentConfig{
+		result = agent.AgentConfig{
 			AgentID:   agentID,
 			Revision:  nextRevision,
 			Config:    append(json.RawMessage(nil), config...),
@@ -247,7 +248,7 @@ func (r *AgentConfigRepo) CreateRevision(ctx context.Context, agentID string, co
 		return nil
 	})
 	if err != nil {
-		return management.AgentConfig{}, err
+		return agent.AgentConfig{}, err
 	}
 
 	return result, nil
@@ -308,4 +309,82 @@ func (r *AgentConfigRepo) UpdateAppliedRevision(ctx context.Context, agentID str
 
 		return nil
 	})
+}
+
+func (r *AgentConfigRepo) ListRevisions(ctx context.Context, agentID string, limit int, cursor string) (agent.ListConfigRevisionsResult, error) {
+	limit = repository.ClampLimit(limit)
+
+	var (
+		hasCursor bool
+		cursorRev int64
+	)
+	if cursor != "" {
+		rev, err := strconv.ParseInt(cursor, 10, 64)
+		if err != nil || rev <= 0 {
+			return agent.ListConfigRevisionsResult{}, repository.ErrInvalidCursor
+		}
+		hasCursor = true
+		cursorRev = rev
+	}
+
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if hasCursor {
+		rows, err = r.db.QueryContext(ctx, `
+			SELECT agent_id, revision, config, created_at, updated_at
+			FROM agent_configs
+			WHERE agent_id = ? AND revision < ?
+			ORDER BY revision DESC
+			LIMIT ?
+		`, agentID, cursorRev, limit+1)
+	} else {
+		rows, err = r.db.QueryContext(ctx, `
+			SELECT agent_id, revision, config, created_at, updated_at
+			FROM agent_configs
+			WHERE agent_id = ?
+			ORDER BY revision DESC
+			LIMIT ?
+		`, agentID, limit+1)
+	}
+	if err != nil {
+		return agent.ListConfigRevisionsResult{}, fmt.Errorf("list agent config revisions: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]agent.AgentConfig, 0, limit)
+	for rows.Next() {
+		var (
+			cfg        agent.AgentConfig
+			configRaw  string
+			createdRaw string
+			updatedRaw string
+		)
+		if err := rows.Scan(&cfg.AgentID, &cfg.Revision, &configRaw, &createdRaw, &updatedRaw); err != nil {
+			return agent.ListConfigRevisionsResult{}, fmt.Errorf("scan agent config revision: %w", err)
+		}
+		cfg.Config = json.RawMessage(configRaw)
+		if cfg.CreatedAt, err = parseTime(createdRaw); err != nil {
+			return agent.ListConfigRevisionsResult{}, fmt.Errorf("parse agent config created_at: %w", err)
+		}
+		if cfg.UpdatedAt, err = parseTime(updatedRaw); err != nil {
+			return agent.ListConfigRevisionsResult{}, fmt.Errorf("parse agent config updated_at: %w", err)
+		}
+		items = append(items, cfg)
+	}
+	if err := rows.Err(); err != nil {
+		return agent.ListConfigRevisionsResult{}, fmt.Errorf("iterate agent config revisions: %w", err)
+	}
+
+	var nextCursor string
+	if len(items) > limit {
+		items = items[:limit]
+		nextCursor = strconv.FormatInt(items[len(items)-1].Revision, 10)
+	}
+
+	return agent.ListConfigRevisionsResult{
+		Items:      items,
+		NextCursor: nextCursor,
+	}, nil
 }

@@ -145,3 +145,90 @@ func (r *AgentRepo) RotateCredential(ctx context.Context, params agentSvc.Rotate
 
 	return affectedOne(result, "rotate agent credential")
 }
+
+func (r *AgentRepo) List(ctx context.Context, filter agentSvc.ListAgentsFilter) (agentSvc.ListAgentsResult, error) {
+	limit := repository.ClampLimit(filter.Limit)
+
+	var (
+		cursorTime time.Time
+		cursorID   string
+		hasCursor  bool
+	)
+	if filter.Cursor != "" {
+		var err error
+		cursorTime, cursorID, err = repository.DecodeTimeIDCursor(filter.Cursor)
+		if err != nil {
+			return agentSvc.ListAgentsResult{}, err
+		}
+		hasCursor = true
+	}
+
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if hasCursor {
+		rows, err = r.db.Query(ctx, `
+			SELECT
+				id, name, credential_hash, credential_expires_at, status,
+				config_revision, last_seen_at, created_at, updated_at
+			FROM agents
+			WHERE (created_at, id) > ($1, $2::uuid)
+			ORDER BY created_at ASC, id ASC
+			LIMIT $3
+		`, cursorTime, cursorID, limit+1)
+	} else {
+		rows, err = r.db.Query(ctx, `
+			SELECT
+				id, name, credential_hash, credential_expires_at, status,
+				config_revision, last_seen_at, created_at, updated_at
+			FROM agents
+			ORDER BY created_at ASC, id ASC
+			LIMIT $1
+		`, limit+1)
+	}
+	if err != nil {
+		return agentSvc.ListAgentsResult{}, fmt.Errorf("list agents: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]agentSvc.Agent, 0, limit)
+	for rows.Next() {
+		var a agentSvc.Agent
+		var status string
+		var lastSeen sql.NullTime
+		if err := rows.Scan(
+			&a.ID,
+			&a.Name,
+			&a.CredentialHash,
+			&a.CredentialExpiresAt,
+			&status,
+			&a.ConfigRevision,
+			&lastSeen,
+			&a.CreatedAt,
+			&a.UpdatedAt,
+		); err != nil {
+			return agentSvc.ListAgentsResult{}, fmt.Errorf("scan agent: %w", err)
+		}
+		a.Status = agentSvc.AgentStatus(status)
+		if lastSeen.Valid {
+			a.LastSeenAt = &lastSeen.Time
+		}
+		items = append(items, a)
+	}
+	if err := rows.Err(); err != nil {
+		return agentSvc.ListAgentsResult{}, fmt.Errorf("iterate agents: %w", err)
+	}
+
+	var nextCursor string
+	if len(items) > limit {
+		items = items[:limit]
+		last := items[len(items)-1]
+		nextCursor = repository.EncodeTimeIDCursor(last.CreatedAt, last.ID)
+	}
+
+	return agentSvc.ListAgentsResult{
+		Items:      items,
+		NextCursor: nextCursor,
+	}, nil
+}

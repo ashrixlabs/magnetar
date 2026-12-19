@@ -10,7 +10,6 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
-	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
@@ -33,8 +32,8 @@ type testGRPCServer struct {
 }
 
 type mockManagementService struct {
-	heartbeatResult management.HeartbeatResult
-	configResult    management.ConfigResult
+	heartbeatResult agent.HeartbeatResult
+	configResult    agent.ConfigResult
 
 	heartbeatAgentID string
 	configAgentID    string
@@ -48,7 +47,7 @@ func (m *mockManagementService) Heartbeat(
 	_ context.Context,
 	agentID string,
 	appliedRevision int64,
-) (management.HeartbeatResult, error) {
+) (agent.HeartbeatResult, error) {
 	m.heartbeatAgentID = agentID
 	return m.heartbeatResult, m.heartbeatErr
 }
@@ -57,7 +56,7 @@ func (m *mockManagementService) GetConfig(
 	_ context.Context,
 	agentID string,
 	revision int64,
-) (management.ConfigResult, error) {
+) (agent.ConfigResult, error) {
 	m.configAgentID = agentID
 	m.knownRevision = revision
 	return m.configResult, m.configErr

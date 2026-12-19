@@ -52,6 +52,7 @@ var (
 
 	ErrPromotionQueueFull = errors.New("promotion queue is full")
 	ErrPromotionClosed    = errors.New("promotion service is closed")
+	ErrVersionNotFound    = errors.New("ingested version not found")
 )
 
 type InitUploadRequest struct {
@@ -196,6 +197,34 @@ type IngestedVersionRepository interface {
 	Commit(ctx context.Context, params CommitVersionParams) error
 	GetLatest(ctx context.Context, sourceID, relativePath string) (IngestedVersion, error)
 	ListByPath(ctx context.Context, sourceID, relativePath string, limit int) ([]IngestedVersion, error)
+}
+
+type ListVersionsFilter struct {
+	SourceID string
+	AgentID  string
+	Path     string
+	After    *time.Time
+	Before   *time.Time
+	Limit    int
+	Cursor   string
+}
+
+type ListVersionsResult struct {
+	Items      []IngestedVersion
+	NextCursor string
+}
+
+type ListUploadsFilter struct {
+	SourceID string
+	AgentID  string
+	Status   *UploadState
+	Limit    int
+	Cursor   string
+}
+
+type ListUploadsResult struct {
+	Items      []UploadSession
+	NextCursor string
 }
 
 // RecordPromotionFailureParams describes a failed STAGED -> COMMITTED attempt.

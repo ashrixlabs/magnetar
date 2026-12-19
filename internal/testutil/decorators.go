@@ -8,7 +8,6 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/background/cleanup"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
-	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 )
 
@@ -120,35 +119,35 @@ func (d *AgentRepositoryDecorator) SetStatus(ctx context.Context, id string, sta
 type AgentConfigRepositoryDecorator struct {
 	factory.AgentConfigRepository
 
-	GetAppliedFn            func(ctx context.Context, agentID string) (management.AgentConfig, error)
-	GetLatestFn             func(ctx context.Context, agentID string) (management.AgentConfig, error)
-	GetRevisionFn           func(ctx context.Context, agentID string, revision int64) (management.AgentConfig, error)
-	CreateRevisionFn        func(ctx context.Context, agentID string, config json.RawMessage) (management.AgentConfig, error)
+	GetAppliedFn            func(ctx context.Context, agentID string) (agent.AgentConfig, error)
+	GetLatestFn             func(ctx context.Context, agentID string) (agent.AgentConfig, error)
+	GetRevisionFn           func(ctx context.Context, agentID string, revision int64) (agent.AgentConfig, error)
+	CreateRevisionFn        func(ctx context.Context, agentID string, config json.RawMessage) (agent.AgentConfig, error)
 	UpdateAppliedRevisionFn func(ctx context.Context, agentID string, appliedRevision int64) error
 }
 
-func (d *AgentConfigRepositoryDecorator) GetApplied(ctx context.Context, agentID string) (management.AgentConfig, error) {
+func (d *AgentConfigRepositoryDecorator) GetApplied(ctx context.Context, agentID string) (agent.AgentConfig, error) {
 	if d.GetAppliedFn != nil {
 		return d.GetAppliedFn(ctx, agentID)
 	}
 	return d.AgentConfigRepository.GetApplied(ctx, agentID)
 }
 
-func (d *AgentConfigRepositoryDecorator) GetLatest(ctx context.Context, agentID string) (management.AgentConfig, error) {
+func (d *AgentConfigRepositoryDecorator) GetLatest(ctx context.Context, agentID string) (agent.AgentConfig, error) {
 	if d.GetLatestFn != nil {
 		return d.GetLatestFn(ctx, agentID)
 	}
 	return d.AgentConfigRepository.GetLatest(ctx, agentID)
 }
 
-func (d *AgentConfigRepositoryDecorator) GetRevision(ctx context.Context, agentID string, revision int64) (management.AgentConfig, error) {
+func (d *AgentConfigRepositoryDecorator) GetRevision(ctx context.Context, agentID string, revision int64) (agent.AgentConfig, error) {
 	if d.GetRevisionFn != nil {
 		return d.GetRevisionFn(ctx, agentID, revision)
 	}
 	return d.AgentConfigRepository.GetRevision(ctx, agentID, revision)
 }
 
-func (d *AgentConfigRepositoryDecorator) CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (management.AgentConfig, error) {
+func (d *AgentConfigRepositoryDecorator) CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (agent.AgentConfig, error) {
 	if d.CreateRevisionFn != nil {
 		return d.CreateRevisionFn(ctx, agentID, config)
 	}

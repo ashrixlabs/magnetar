@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -561,7 +562,7 @@ func loadSessionByGeneration(
 	`, sourceID, relativePath, generation))
 }
 
-func scanUploadSession(row *sql.Row) (ingestion.UploadSession, error) {
+func scanUploadSession(row interface{ Scan(dest ...any) error }) (ingestion.UploadSession, error) {
 	var s ingestion.UploadSession
 	var state string
 	var expiresRaw string
@@ -610,4 +611,105 @@ func scanUploadSession(row *sql.Row) (ingestion.UploadSession, error) {
 	}
 
 	return s, nil
+}
+
+func (r *UploadSessionRepo) GetByID(ctx context.Context, id string) (ingestion.UploadSession, error) {
+	row := r.db.QueryRowContext(ctx, `
+		SELECT
+			id, agent_id, source_id, relative_path,
+			observation_generation, expected_size, expected_sha256,
+			source_mtime_ns, source_ctime_ns, durable_offset, staging_key,
+			state, last_error_code, last_error_message,
+			expires_at, created_at, updated_at
+		FROM upload_sessions
+		WHERE id = ?
+	`, id)
+
+	s, err := scanUploadSession(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ingestion.UploadSession{}, ingestion.ErrUploadSessionNotFound
+	}
+	if err != nil {
+		return ingestion.UploadSession{}, fmt.Errorf("get upload session: %w", err)
+	}
+	return s, nil
+}
+
+func (r *UploadSessionRepo) List(ctx context.Context, filter ingestion.ListUploadsFilter) (ingestion.ListUploadsResult, error) {
+	limit := repository.ClampLimit(filter.Limit)
+
+	var (
+		clauses []string
+		args    []any
+	)
+	if filter.SourceID != "" {
+		clauses = append(clauses, "source_id = ?")
+		args = append(args, filter.SourceID)
+	}
+	if filter.AgentID != "" {
+		clauses = append(clauses, "agent_id = ?")
+		args = append(args, filter.AgentID)
+	}
+	if filter.Status != nil {
+		clauses = append(clauses, "state = ?")
+		args = append(args, string(*filter.Status))
+	}
+	if filter.Cursor != "" {
+		t, id, err := repository.DecodeTimeIDCursor(filter.Cursor)
+		if err != nil {
+			return ingestion.ListUploadsResult{}, err
+		}
+		ts := formatTime(t)
+		clauses = append(clauses, "((created_at < ?) OR (created_at = ? AND id < ?))")
+		args = append(args, ts, ts, id)
+	}
+
+	where := ""
+	if len(clauses) > 0 {
+		where = "WHERE " + strings.Join(clauses, " AND ")
+	}
+	args = append(args, limit+1)
+
+	query := fmt.Sprintf(`
+		SELECT
+			id, agent_id, source_id, relative_path,
+			observation_generation, expected_size, expected_sha256,
+			source_mtime_ns, source_ctime_ns, durable_offset, staging_key,
+			state, last_error_code, last_error_message,
+			expires_at, created_at, updated_at
+		FROM upload_sessions
+		%s
+		ORDER BY created_at DESC, id DESC
+		LIMIT ?
+	`, where)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return ingestion.ListUploadsResult{}, fmt.Errorf("list upload sessions: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]ingestion.UploadSession, 0, limit)
+	for rows.Next() {
+		s, err := scanUploadSession(rows)
+		if err != nil {
+			return ingestion.ListUploadsResult{}, fmt.Errorf("scan upload session: %w", err)
+		}
+		items = append(items, s)
+	}
+	if err := rows.Err(); err != nil {
+		return ingestion.ListUploadsResult{}, fmt.Errorf("iterate upload sessions: %w", err)
+	}
+
+	var nextCursor string
+	if len(items) > limit {
+		items = items[:limit]
+		last := items[len(items)-1]
+		nextCursor = repository.EncodeTimeIDCursor(last.CreatedAt, last.ID)
+	}
+
+	return ingestion.ListUploadsResult{
+		Items:      items,
+		NextCursor: nextCursor,
+	}, nil
 }

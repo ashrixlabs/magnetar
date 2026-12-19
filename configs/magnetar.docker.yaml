@@ -1,0 +1,52 @@
+grpc:
+  address: "0.0.0.0:9090"
+
+http:
+  enabled: true
+  address: "0.0.0.0:8080"
+
+database:
+  driver: "postgres"
+  dsn: "postgres://magnetar:magnetar@postgres:5432/magnetar?sslmode=disable"
+  max_open_conns: 20
+  max_idle_conns: 5
+  conn_max_lifetime: "30m"
+  conn_max_idle_time: "5m"
+  ping_timeout: "5s"
+  migration_timeout: "60s"
+
+storage:
+  endpoint: "http://minio:9000"
+  bucket: "magnetar-content"
+  region: "us-east-1"
+  access_key_id: "admin"
+  secret_access_key: "password123"
+  use_path_style: true
+  multipart_part_size: 16777216
+  multipart_concurrency: 1
+
+staging:
+  directory: "/var/lib/magnetar/staging"
+
+ingestion:
+  max_concurrent_uploads: 10
+  max_concurrent_per_agent: 10
+  max_concurrent_staging: 10
+  operation_timeout: "10s"
+  upload_session_ttl: "10s"
+  max_chunk_bytes: 10000
+  max_staging_bytes: 4096
+  max_concurrent_finalizations: 4
+  finalization_queue_size: 16
+  promotion_workers: 3
+  promotion_queue_size: 30
+  promotion_batch_size: 100
+  promotion_scan_interval: "5s"
+  promotion_retry_interval: "250ms"
+
+agent:
+  credential_ttl: 2160h
+
+background:
+  recovery_interval: "30s"
+  cleanup_interval: "5m"

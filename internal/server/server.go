@@ -7,20 +7,22 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/background/cleanup"
 	"github.com/ashrixlabs/magnetar/internal/background/reconciliation"
 	"github.com/ashrixlabs/magnetar/internal/config"
+	// "github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/orchestration"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/uploadcommit"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/uploadrecovery"
-	"github.com/ashrixlabs/magnetar/internal/management"
 	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
+	// httpTransport "github.com/ashrixlabs/magnetar/internal/transport/http"
 )
 
 // Options are optional knobs, mainly for tests.
@@ -57,10 +59,10 @@ type Server struct {
 	stagingStorage staging.Storage
 
 	grpcServer *grpcTransport.Server
+	// httpServer *httpTransport.Server
 	ingestion  *orchestration.IngestionOrchestrationService
 	committer  *uploadcommit.UploadCommitService
 	listenFn   func(network, address string) (net.Listener, error)
-	// httpServer *httpTransport.Server
 
 	cleanup    *cleanup.Worker
 	reconciler *reconciliation.Runner
@@ -139,11 +141,15 @@ func NewServerWithDependencies(
 	)
 
 	var reconciler *reconciliation.Runner
+	// reconcileMetrics := reconciliation.NewMetrics()
 	if !opts.DisableReconciliation {
 		reconciliationService, err := reconciliation.New(
 			repositories.ContentObjects,
 			deps.ObjectStore,
-			reconciliation.NewLoggerReporter(logger),
+			reconciliation.NewMultiReporter(
+				reconciliation.NewLoggerReporter(logger),
+				// reconcileMetrics,
+			),
 			reconciliation.Config{
 				BatchSize:     tuning.ReconcileBatchSize,
 				VerifyContent: tuning.ReconcileVerifyContent,
@@ -156,7 +162,10 @@ func NewServerWithDependencies(
 		reconciler, err = reconciliation.NewRunner(
 			reconciliationService,
 			logger,
-			reconciliation.RunnerConfig{Interval: cfg.Background.RecoveryInterval.Value()},
+			reconciliation.RunnerConfig{
+				Interval: cfg.Background.RecoveryInterval.Value(),
+				// Metrics:  reconcileMetrics,
+			},
 		)
 		if err != nil {
 			return nil, fmt.Errorf("create reconciliation runner: %w", err)
@@ -249,15 +258,57 @@ func NewServerWithDependencies(
 		return nil, fmt.Errorf("initialize ingestion orchestration service: %w", err)
 	}
 
-	// Initialize other Services
-	agentService := agent.NewAgentService(repositories.Agents, cfg.Agent)
-	managementService := management.NewService(repositories.Agents, repositories.AgentConfigs)
+	// Initialize Agentsvc(Agent, config) Service
+	agentService := agent.NewAgentService(
+		repositories.Agents,
+		repositories.AgentConfigs,
+		time.Duration(cfg.Agent.CredentialTTL),
+	)
+	// source service init
+	// sourceService := agent.NewSourceService(repositories.Sources, repositories.Agents)
 
-	managementHandler := grpcTransport.NewManagementHandler(managementService)
-	ingestionHandler := grpcTransport.NewIngestionHandler(ingestionService)
 
-	// Transports
-	grpcServer := grpcTransport.New(logger, agentService, managementHandler, ingestionHandler)
+	// GRPC Transport
+	grpcServer := grpcTransport.New(
+		logger,
+		agentService,
+		&grpcTransport.ManagementHandler{AgentSvc: agentService},
+		&grpcTransport.IngestionHandler{IngestionService: ingestionService},
+	)
+
+	// HTTP Transport
+
+	// var httpServer *httpTransport.Server
+	// if cfg.HTTP.Enabled {
+	// 	authCfg, err := httpTransport.AuthConfigFromEnv()
+	// 	if err != nil {
+	// 		return nil, fmt.Errorf("initialize http auth config: %w", err)
+	// 	}
+
+	// 	adminIngestion := ingestion.NewAdminService(
+	// 		repositories.Versions,
+	// 		repositories.UploadSessions,
+	// 		repositories.ContentObjects,
+	// 		deps.ObjectStore,
+	// 	)
+	// 	storagePing := func(pingCtx context.Context) error {
+	// 		_, _, err := deps.ObjectStore.List(pingCtx, "", 1)
+	// 		return err
+	// 	}
+
+	// 	httpServer, err = httpTransport.New(logger, httpTransport.Dependencies{
+	// 		AgentService:          agentService,
+	// 		SourceService:         sourceService,
+	// 		AdminIngestion:        adminIngestion,
+	// 		ReconciliationMetrics: reconcileMetrics,
+	// 		DBPing:                repositories.Ping,
+	// 		StoragePing:           storagePing,
+	// 		AuthConfig:            authCfg,
+	// 	})
+	// 	if err != nil {
+	// 		return nil, fmt.Errorf("initialize http server: %w", err)
+	// 	}
+	// }
 
 	srv := &Server{
 		config:         cfg,
@@ -267,6 +318,7 @@ func NewServerWithDependencies(
 		stagingStorage: deps.Staging,
 		repositories:   repositories,
 		grpcServer:     grpcServer,
+		// httpServer:     httpServer,
 		ingestion:      ingestionService,
 		committer:      committer,
 		runDone:        make(chan struct{}),

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
@@ -385,4 +386,164 @@ func (r *IngestedVersionRepo) ListByPath(
 		return nil, fmt.Errorf("iterate ingested versions: %w", err)
 	}
 	return versions, nil
+}
+
+func (r *IngestedVersionRepo) GetByID(ctx context.Context, id string) (ingestion.IngestedVersion, error) {
+	var (
+		version     ingestion.IngestedVersion
+		sessionID   sql.NullString
+		committedAt string
+	)
+
+	err := r.db.QueryRowContext(ctx, `
+		SELECT
+			v.id,
+			v.session_id,
+			v.source_id,
+			s.agent_id,
+			v.relative_path,
+			v.observation_generation,
+			v.content_sha256,
+			v.size_bytes,
+			v.committed_at
+		FROM ingested_versions v
+		JOIN sources s ON s.id = v.source_id
+		WHERE v.id = ?
+	`, id).Scan(
+		&version.ID,
+		&sessionID,
+		&version.SourceID,
+		&version.AgentID,
+		&version.RelativePath,
+		&version.ObservationGeneration,
+		&version.ContentSHA256,
+		&version.SizeBytes,
+		&committedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ingestion.IngestedVersion{}, repository.ErrNotFound
+	}
+	if err != nil {
+		return ingestion.IngestedVersion{}, fmt.Errorf("get ingested version: %w", err)
+	}
+	if sessionID.Valid {
+		version.SessionID = &sessionID.String
+	}
+	version.CommittedAt, err = parseTime(committedAt)
+	if err != nil {
+		return ingestion.IngestedVersion{}, fmt.Errorf("parse ingested version committed_at: %w", err)
+	}
+	return version, nil
+}
+
+func (r *IngestedVersionRepo) List(ctx context.Context, filter ingestion.ListVersionsFilter) (ingestion.ListVersionsResult, error) {
+	limit := repository.ClampLimit(filter.Limit)
+
+	var (
+		clauses []string
+		args    []any
+	)
+	if filter.SourceID != "" {
+		clauses = append(clauses, "v.source_id = ?")
+		args = append(args, filter.SourceID)
+	}
+	if filter.AgentID != "" {
+		clauses = append(clauses, "s.agent_id = ?")
+		args = append(args, filter.AgentID)
+	}
+	if filter.Path != "" {
+		clauses = append(clauses, "v.relative_path = ?")
+		args = append(args, filter.Path)
+	}
+	if filter.After != nil {
+		clauses = append(clauses, "v.committed_at >= ?")
+		args = append(args, formatTime(*filter.After))
+	}
+	if filter.Before != nil {
+		clauses = append(clauses, "v.committed_at <= ?")
+		args = append(args, formatTime(*filter.Before))
+	}
+	if filter.Cursor != "" {
+		t, id, err := repository.DecodeTimeIDCursor(filter.Cursor)
+		if err != nil {
+			return ingestion.ListVersionsResult{}, err
+		}
+		ts := formatTime(t)
+		clauses = append(clauses, "((v.committed_at < ?) OR (v.committed_at = ? AND v.id < ?))")
+		args = append(args, ts, ts, id)
+	}
+
+	where := ""
+	if len(clauses) > 0 {
+		where = "WHERE " + strings.Join(clauses, " AND ")
+	}
+	args = append(args, limit+1)
+
+	query := fmt.Sprintf(`
+		SELECT
+			v.id,
+			v.session_id,
+			v.source_id,
+			s.agent_id,
+			v.relative_path,
+			v.observation_generation,
+			v.content_sha256,
+			v.size_bytes,
+			v.committed_at
+		FROM ingested_versions v
+		JOIN sources s ON s.id = v.source_id
+		%s
+		ORDER BY v.committed_at DESC, v.id DESC
+		LIMIT ?
+	`, where)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return ingestion.ListVersionsResult{}, fmt.Errorf("list ingested versions: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]ingestion.IngestedVersion, 0, limit)
+	for rows.Next() {
+		var (
+			v           ingestion.IngestedVersion
+			sessionID   sql.NullString
+			committedAt string
+		)
+		if err := rows.Scan(
+			&v.ID,
+			&sessionID,
+			&v.SourceID,
+			&v.AgentID,
+			&v.RelativePath,
+			&v.ObservationGeneration,
+			&v.ContentSHA256,
+			&v.SizeBytes,
+			&committedAt,
+		); err != nil {
+			return ingestion.ListVersionsResult{}, fmt.Errorf("scan ingested version: %w", err)
+		}
+		if sessionID.Valid {
+			v.SessionID = &sessionID.String
+		}
+		if v.CommittedAt, err = parseTime(committedAt); err != nil {
+			return ingestion.ListVersionsResult{}, fmt.Errorf("parse ingested version committed_at: %w", err)
+		}
+		items = append(items, v)
+	}
+	if err := rows.Err(); err != nil {
+		return ingestion.ListVersionsResult{}, fmt.Errorf("iterate ingested versions: %w", err)
+	}
+
+	var nextCursor string
+	if len(items) > limit {
+		items = items[:limit]
+		last := items[len(items)-1]
+		nextCursor = repository.EncodeTimeIDCursor(last.CommittedAt, last.ID)
+	}
+
+	return ingestion.ListVersionsResult{
+		Items:      items,
+		NextCursor: nextCursor,
+	}, nil
 }
