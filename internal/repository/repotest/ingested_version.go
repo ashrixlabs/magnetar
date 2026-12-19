@@ -1,13 +1,17 @@
 package repotest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/repository"
+	"github.com/google/uuid"
 )
 
 type ingestedVersionTestData struct {
@@ -349,6 +353,168 @@ func runIngestedVersionSuite(
 		}
 		if len(versions) != 1 {
 			t.Fatalf("ingested versions = %d, want 1", len(versions))
+		}
+	})
+
+	t.Run("GetByID", func(t *testing.T) {
+		h := sharedRepo(t)
+		ctx := context.Background()
+		data := newIngestedVersionTestData(t, h, ingestion.UploadStateStaged)
+
+		if err := h.Repos.Versions.Commit(ctx, data.params); err != nil {
+			t.Fatalf("Commit: %v", err)
+		}
+
+		latest, err := h.Repos.Versions.GetLatest(ctx, data.params.SourceID, data.params.RelativePath)
+		if err != nil {
+			t.Fatalf("GetLatest: %v", err)
+		}
+
+		got, err := h.Repos.Versions.GetByID(ctx, latest.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.ID != latest.ID ||
+			got.SessionID == nil || *got.SessionID != data.session.ID ||
+			got.SourceID != data.params.SourceID ||
+			got.AgentID != data.params.AgentID ||
+			got.RelativePath != data.params.RelativePath ||
+			got.ObservationGeneration != data.params.ObservationGeneration ||
+			!bytes.Equal(got.ContentSHA256, data.params.ContentSHA256) ||
+			got.SizeBytes != data.params.SizeBytes ||
+			!got.CommittedAt.Equal(data.params.Now.Truncate(time.Microsecond)) {
+			t.Fatalf("unexpected version from GetByID: %+v", got)
+		}
+
+		if _, err := h.Repos.Versions.GetByID(ctx, uuid.NewString()); !errors.Is(err, repository.ErrNotFound) {
+			t.Fatalf("GetByID unknown err = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("List", func(t *testing.T) {
+		h := sharedRepo(t)
+		ctx := context.Background()
+
+		f1 := newUploadTestFixture(t, ctx, h)
+		f2 := newUploadTestFixture(t, ctx, h)
+
+		secondSourceID := uuid.NewString()
+		if err := h.Repos.Sources.Create(ctx, agent.CreateSourceParams{
+			ID:              secondSourceID,
+			AgentID:         f1.agentID,
+			Name:            "second-source",
+			RootPathLabel:   "/data2",
+			ScanIntervalSec: 300,
+			MaxFileBytes:    10737418240,
+		}); err != nil {
+			t.Fatalf("create second source: %v", err)
+		}
+
+		commitAt := func(agentID, sourceID, relPath string, at time.Time) ingestion.IngestedVersion {
+			req := uploadTestRequest(agentID, sourceID, 1, "version-"+relPath+"-"+uuid.NewString())
+			req.RelativePath = relPath
+			initRes, err := h.Repos.UploadSessions.InitUpload(ctx, req, time.Now().UTC(), time.Hour)
+			if err != nil {
+				t.Fatalf("InitUpload: %v", err)
+			}
+			sess := initRes.Session
+			if err := h.sharedUpdateOffset(ctx, sess.ID, int(sess.ExpectedSize)); err != nil {
+				t.Fatalf("set offset: %v", err)
+			}
+			if err := h.UpdateUploadSessionState(ctx, sess.ID, string(ingestion.UploadStateStaged)); err != nil {
+				t.Fatalf("stage session: %v", err)
+			}
+			if err := h.Repos.Versions.Commit(ctx, ingestion.CommitVersionParams{
+				SessionID:             sess.ID,
+				AgentID:               agentID,
+				SourceID:              sourceID,
+				RelativePath:          relPath,
+				ObservationGeneration: sess.ObservationGeneration,
+				SizeBytes:             sess.ExpectedSize,
+				ContentSHA256:         sess.ExpectedSHA256,
+				ObjectKey:             "objects/" + sess.ID,
+				SourceMtimeNS:         sess.SourceMTimeNs,
+				SourceCtimeNS:         sess.SourceCTimeNs,
+				Now:                   at,
+			}); err != nil {
+				t.Fatalf("Commit: %v", err)
+			}
+			v, err := h.Repos.Versions.GetLatest(ctx, sourceID, relPath)
+			if err != nil {
+				t.Fatalf("GetLatest: %v", err)
+			}
+			return v
+		}
+
+		t1 := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+		t2 := t1.Add(time.Minute)
+		t3 := t1.Add(2 * time.Minute)
+
+		v1 := commitAt(f1.agentID, f1.sourceID, "docs/a.txt", t1)
+		v2 := commitAt(f1.agentID, f1.sourceID, "docs/b.txt", t2)
+		v3 := commitAt(f1.agentID, secondSourceID, "docs/a.txt", t3)
+		_ = commitAt(f2.agentID, f2.sourceID, "docs/a.txt", t3)
+
+		if _, err := h.Repos.Versions.List(ctx, ingestion.ListVersionsFilter{
+			Cursor: "invalid-cursor",
+		}); !errors.Is(err, repository.ErrInvalidCursor) {
+			t.Fatalf("List invalid cursor err = %v, want ErrInvalidCursor", err)
+		}
+
+		page1, err := h.Repos.Versions.List(ctx, ingestion.ListVersionsFilter{
+			AgentID: f1.agentID,
+			Limit:   2,
+		})
+		if err != nil {
+			t.Fatalf("List page 1: %v", err)
+		}
+		if len(page1.Items) != 2 || page1.Items[0].ID != v3.ID || page1.Items[1].ID != v2.ID || page1.NextCursor == "" {
+			t.Fatalf("unexpected page 1: %+v", page1)
+		}
+
+		page2, err := h.Repos.Versions.List(ctx, ingestion.ListVersionsFilter{
+			AgentID: f1.agentID,
+			Limit:   2,
+			Cursor:  page1.NextCursor,
+		})
+		if err != nil {
+			t.Fatalf("List page 2: %v", err)
+		}
+		if len(page2.Items) != 1 || page2.Items[0].ID != v1.ID || page2.NextCursor != "" {
+			t.Fatalf("unexpected page 2: %+v", page2)
+		}
+
+		bySource, err := h.Repos.Versions.List(ctx, ingestion.ListVersionsFilter{
+			SourceID: f1.sourceID,
+		})
+		if err != nil {
+			t.Fatalf("List by SourceID: %v", err)
+		}
+		if len(bySource.Items) != 2 || bySource.Items[0].ID != v2.ID || bySource.Items[1].ID != v1.ID {
+			t.Fatalf("unexpected List by SourceID: %+v", bySource.Items)
+		}
+
+		byPath, err := h.Repos.Versions.List(ctx, ingestion.ListVersionsFilter{
+			AgentID: f1.agentID,
+			Path:    "docs/a.txt",
+		})
+		if err != nil {
+			t.Fatalf("List by Path: %v", err)
+		}
+		if len(byPath.Items) != 2 || byPath.Items[0].ID != v3.ID || byPath.Items[1].ID != v1.ID {
+			t.Fatalf("unexpected List by Path: %+v", byPath.Items)
+		}
+
+		byRange, err := h.Repos.Versions.List(ctx, ingestion.ListVersionsFilter{
+			AgentID: f1.agentID,
+			After:   &t2,
+			Before:  &t2,
+		})
+		if err != nil {
+			t.Fatalf("List by After/Before: %v", err)
+		}
+		if len(byRange.Items) != 1 || byRange.Items[0].ID != v2.ID {
+			t.Fatalf("unexpected List by After/Before: %+v", byRange.Items)
 		}
 	})
 }

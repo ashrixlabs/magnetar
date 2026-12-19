@@ -32,8 +32,7 @@ server and edge agents.
 | Key | Type | Example | Default | Required | Explanation |
 | --- | --- | --- | --- | --- | --- |
 | `grpc.address` | string | `127.0.0.1:9090` | `127.0.0.1:9090` | Yes | TCP host and port for the gRPC listener. It must use a valid `host:port` address. |
-| `http.enabled` | boolean | `false` | `false` | No | Enables HTTP support when implemented. An HTTP listener is not currently started by the server lifecycle. |
-| `http.address` | string | `127.0.0.1:8080` | `127.0.0.1:8080` | When HTTP is enabled | HTTP host and port. The address is validated only while `http.enabled` is `true`. |
+| `http.address` | string | `127.0.0.1:8080` | `127.0.0.1:8080` | Yes | HTTP host and port. It must use a valid `host:port` address. |
 
 ### Database
 

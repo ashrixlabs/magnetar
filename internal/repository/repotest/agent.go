@@ -164,4 +164,62 @@ func runAgentSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRepoForDBB
 			t.Fatalf("SetStatus active: %v", err)
 		}
 	})
+
+	t.Run("List", func(t *testing.T) {
+		h := sharedRepo(t)
+		ctx := context.Background()
+
+		a1, _ := seedAgent(t, ctx, h, h.Repos, "list-agent-1")
+		a2, _ := seedAgent(t, ctx, h, h.Repos, "list-agent-2")
+		a3, _ := seedAgent(t, ctx, h, h.Repos, "list-agent-3")
+
+		if _, err := h.Repos.Agents.List(ctx, agent.ListAgentsFilter{
+			Limit:  2,
+			Cursor: "not-a-valid-cursor",
+		}); !errors.Is(err, repository.ErrInvalidCursor) {
+			t.Fatalf("List invalid cursor err = %v, want ErrInvalidCursor", err)
+		}
+
+		var (
+			cursor  string
+			seenIDs = make(map[string]int)
+			ordered []string
+		)
+		for page := 0; ; page++ {
+			res, err := h.Repos.Agents.List(ctx, agent.ListAgentsFilter{
+				Limit:  2,
+				Cursor: cursor,
+			})
+			if err != nil {
+				t.Fatalf("List page %d: %v", page, err)
+			}
+			if len(res.Items) > 2 {
+				t.Fatalf("page %d len = %d, want <= 2", page, len(res.Items))
+			}
+			for _, item := range res.Items {
+				if _, dup := seenIDs[item.ID]; dup {
+					t.Fatalf("duplicate agent ID %s across pages", item.ID)
+				}
+				seenIDs[item.ID] = len(ordered)
+				ordered = append(ordered, item.ID)
+			}
+			if res.NextCursor == "" {
+				break
+			}
+			cursor = res.NextCursor
+			if page > 100 {
+				t.Fatal("pagination did not terminate")
+			}
+		}
+
+		idx1, ok1 := seenIDs[a1.ID]
+		idx2, ok2 := seenIDs[a2.ID]
+		idx3, ok3 := seenIDs[a3.ID]
+		if !ok1 || !ok2 || !ok3 {
+			t.Fatalf("missing seeded agents in List result: ok1=%v ok2=%v ok3=%v", ok1, ok2, ok3)
+		}
+		if !(idx1 < idx2 && idx2 < idx3) {
+			t.Fatalf("unexpected agent order: idx1=%d idx2=%d idx3=%d", idx1, idx2, idx3)
+		}
+	})
 }

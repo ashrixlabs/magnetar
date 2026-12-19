@@ -455,4 +455,58 @@ func runAgentConfigSuite(t *testing.T, shrepo func(t *testing.T) *SharedRepoForD
 		}
 	})
 
+	t.Run("AgentConfig_ListRevisions", func(t *testing.T) {
+		sharedRepo := shrepo(t)
+		ctx := context.Background()
+
+		agentID := createAgentConfigTestAgent(t, sharedRepo, ctx, sharedRepo.Repos)
+
+		empty, err := sharedRepo.Repos.AgentConfigs.ListRevisions(ctx, agentID, 10, "")
+		if err != nil {
+			t.Fatalf("ListRevisions empty: %v", err)
+		}
+		if len(empty.Items) != 0 || empty.NextCursor != "" {
+			t.Fatalf("expected empty revisions, got %+v", empty)
+		}
+
+		for i := 1; i <= 5; i++ {
+			payload := json.RawMessage(fmt.Sprintf(`{"name":"revision-%d"}`, i))
+			if _, err := sharedRepo.Repos.AgentConfigs.CreateRevision(ctx, agentID, payload); err != nil {
+				t.Fatalf("create revision %d: %v", i, err)
+			}
+		}
+
+		for _, badCursor := range []string{"abc", "0", "-1"} {
+			if _, err := sharedRepo.Repos.AgentConfigs.ListRevisions(ctx, agentID, 2, badCursor); !errors.Is(err, repository.ErrInvalidCursor) {
+				t.Fatalf("ListRevisions(%q) err = %v, want ErrInvalidCursor", badCursor, err)
+			}
+		}
+
+		page1, err := sharedRepo.Repos.AgentConfigs.ListRevisions(ctx, agentID, 2, "")
+		if err != nil {
+			t.Fatalf("ListRevisions page 1: %v", err)
+		}
+		if len(page1.Items) != 2 || page1.Items[0].Revision != 5 || page1.Items[1].Revision != 4 || page1.NextCursor != "4" {
+			t.Fatalf("unexpected page 1: %+v", page1)
+		}
+		assertConfigName(t, page1.Items[0], "revision-5")
+
+		page2, err := sharedRepo.Repos.AgentConfigs.ListRevisions(ctx, agentID, 2, page1.NextCursor)
+		if err != nil {
+			t.Fatalf("ListRevisions page 2: %v", err)
+		}
+		if len(page2.Items) != 2 || page2.Items[0].Revision != 3 || page2.Items[1].Revision != 2 || page2.NextCursor != "2" {
+			t.Fatalf("unexpected page 2: %+v", page2)
+		}
+
+		page3, err := sharedRepo.Repos.AgentConfigs.ListRevisions(ctx, agentID, 2, page2.NextCursor)
+		if err != nil {
+			t.Fatalf("ListRevisions page 3: %v", err)
+		}
+		if len(page3.Items) != 1 || page3.Items[0].Revision != 1 || page3.NextCursor != "" {
+			t.Fatalf("unexpected page 3: %+v", page3)
+		}
+		assertConfigName(t, page3.Items[0], "revision-1")
+	})
+
 }

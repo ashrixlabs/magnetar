@@ -30,7 +30,6 @@ type GRPCConfig struct {
 }
 
 type HTTPConfig struct {
-	Enabled bool   `yaml:"enabled"`
 	Address string `yaml:"address"`
 }
 
@@ -117,7 +116,6 @@ func DefaultConfig() Config {
 			Address: "127.0.0.1:9090",
 		},
 		HTTP: HTTPConfig{
-			Enabled: false,
 			Address: "127.0.0.1:8080",
 		},
 		Database: DatabaseConfig{
@@ -219,10 +217,8 @@ func (c Config) Validate() error {
 		return err
 	}
 
-	if c.HTTP.Enabled {
-		if err := validateAddress("http.address", c.HTTP.Address); err != nil {
-			return err
-		}
+	if err := validateAddress("http.address", c.HTTP.Address); err != nil {
+		return err
 	}
 
 	switch strings.ToLower(strings.TrimSpace(c.Database.Driver)) {

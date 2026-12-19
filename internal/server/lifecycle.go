@@ -59,7 +59,7 @@ func (s *Server) Run(parent context.Context) error {
 
 	s.logger.Info("starting Magnetar server",
 		"grpc_address", s.config.GRPC.Address,
-		"http_enabled", s.config.HTTP.Enabled,
+		"http_address", s.config.HTTP.Address,
 	)
 
 	listener, err := s.listenFn("tcp", s.config.GRPC.Address)
@@ -122,7 +122,6 @@ func (s *Server) Run(parent context.Context) error {
 
 	// // 4. Start the optional HTTP listener.
 	// httpServeErr := make(chan error, 1)
-	// if s.httpServer != nil {
 	// 	httpListener, err := s.listenFn("tcp", s.config.HTTP.Address)
 	// 	if err != nil {
 	// 		return fmt.Errorf("listen http: %w", err)
@@ -130,8 +129,8 @@ func (s *Server) Run(parent context.Context) error {
 	// 	go func() {
 	// 		httpServeErr <- s.httpServer.Serve(httpListener)
 	// 	}()
-	// }
 
+	
 	s.markReady()
 
 	select {

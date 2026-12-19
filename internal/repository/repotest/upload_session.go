@@ -12,6 +12,7 @@ import (
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/repository"
 	"github.com/ashrixlabs/magnetar/internal/repository/factory"
 	"github.com/google/uuid"
 )
@@ -1118,6 +1119,119 @@ func runUploadSessionSuite(t *testing.T, sharedRepo func(t *testing.T) *SharedRe
 
 		if !errors.Is(err, ingestion.ErrUploadSessionNotActive) {
 			t.Fatalf("error = %v, want ErrUploadSessionNotActive", err)
+		}
+	})
+
+	t.Run("UploadSessionRepo_GetByID", func(t *testing.T) {
+		h := sharedRepo(t)
+		ctx := context.Background()
+		f := newUploadTestFixture(t, ctx, h)
+		session := createUploadTestSession(t, h.Repos, f)
+
+		got, err := h.Repos.UploadSessions.GetByID(ctx, session.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.ID != session.ID ||
+			got.AgentID != f.agentID ||
+			got.SourceID != f.sourceID ||
+			got.RelativePath != session.RelativePath ||
+			got.ExpectedSize != session.ExpectedSize ||
+			got.State != ingestion.UploadStateUploading {
+			t.Fatalf("unexpected session from GetByID: %+v", got)
+		}
+
+		if _, err := h.Repos.UploadSessions.GetByID(ctx, uuid.NewString()); !errors.Is(err, ingestion.ErrUploadSessionNotFound) {
+			t.Fatalf("GetByID unknown err = %v, want ErrUploadSessionNotFound", err)
+		}
+	})
+
+	t.Run("UploadSessionRepo_List", func(t *testing.T) {
+		h := sharedRepo(t)
+		ctx := context.Background()
+		f1 := newUploadTestFixture(t, ctx, h)
+		f2 := newUploadTestFixture(t, ctx, h)
+
+		createSessionAtPath := func(f *uploadTestFixture, relPath string) ingestion.UploadSession {
+			req := uploadTestRequest(f.agentID, f.sourceID, 1, "content-"+relPath)
+			req.RelativePath = relPath
+			res, err := h.Repos.UploadSessions.InitUpload(ctx, req, time.Now().UTC(), time.Hour)
+			if err != nil {
+				t.Fatalf("InitUpload(%s): %v", relPath, err)
+			}
+			if res.Session == nil {
+				t.Fatalf("InitUpload(%s): expected session", relPath)
+			}
+			return *res.Session
+		}
+
+		s1 := createSessionAtPath(f1, "a.txt")
+		s2 := createSessionAtPath(f1, "b.txt")
+		s3 := createSessionAtPath(f1, "c.txt")
+		_ = createSessionAtPath(f2, "d.txt")
+
+		if err := h.UpdateUploadSessionState(ctx, s2.ID, string(ingestion.UploadStateStaged)); err != nil {
+			t.Fatalf("stage s2: %v", err)
+		}
+
+		if _, err := h.Repos.UploadSessions.List(ctx, ingestion.ListUploadsFilter{
+			Cursor: "invalid-cursor",
+		}); !errors.Is(err, repository.ErrInvalidCursor) {
+			t.Fatalf("List invalid cursor err = %v, want ErrInvalidCursor", err)
+		}
+
+		page1, err := h.Repos.UploadSessions.List(ctx, ingestion.ListUploadsFilter{
+			AgentID: f1.agentID,
+			Limit:   2,
+		})
+		if err != nil {
+			t.Fatalf("List page 1: %v", err)
+		}
+		if len(page1.Items) != 2 || page1.NextCursor == "" {
+			t.Fatalf("unexpected page 1: %+v", page1)
+		}
+
+		page2, err := h.Repos.UploadSessions.List(ctx, ingestion.ListUploadsFilter{
+			AgentID: f1.agentID,
+			Limit:   2,
+			Cursor:  page1.NextCursor,
+		})
+		if err != nil {
+			t.Fatalf("List page 2: %v", err)
+		}
+		if len(page2.Items) != 1 || page2.NextCursor != "" {
+			t.Fatalf("unexpected page 2: %+v", page2)
+		}
+
+		gotIDs := map[string]bool{
+			page1.Items[0].ID: true,
+			page1.Items[1].ID: true,
+			page2.Items[0].ID: true,
+		}
+		if !gotIDs[s1.ID] || !gotIDs[s2.ID] || !gotIDs[s3.ID] || len(gotIDs) != 3 {
+			t.Fatalf("unexpected listed sessions: got=%v want={%s,%s,%s}", gotIDs, s1.ID, s2.ID, s3.ID)
+		}
+
+		bySource, err := h.Repos.UploadSessions.List(ctx, ingestion.ListUploadsFilter{
+			SourceID: f1.sourceID,
+		})
+		if err != nil {
+			t.Fatalf("List by SourceID: %v", err)
+		}
+		if len(bySource.Items) != 3 {
+			t.Fatalf("List by SourceID len = %d, want 3", len(bySource.Items))
+		}
+
+		staged := ingestion.UploadStateStaged
+		byStatus, err := h.Repos.UploadSessions.List(ctx, ingestion.ListUploadsFilter{
+			AgentID: f1.agentID,
+			Status:  &staged,
+		})
+		if err != nil {
+			t.Fatalf("List by Status: %v", err)
+		}
+		if len(byStatus.Items) != 1 || byStatus.Items[0].ID != s2.ID {
+			t.Fatalf("List by Status items = %+v, want [%s]", byStatus.Items, s2.ID)
 		}
 	})
 }

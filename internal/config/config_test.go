@@ -25,13 +25,14 @@ func TestDefaultConfig(t *testing.T) {
 		t.Errorf("unexpected gRPC address: %s", cfg.GRPC.Address)
 	}
 
+	if cfg.HTTP.Address != "127.0.0.1:8080" {
+		t.Errorf("unexpected HTTP address: %s", cfg.HTTP.Address)
+	}
+
 	if cfg.Staging.Directory != filepath.Join(os.TempDir(), "magnetar") {
 		t.Errorf("unexpected staging directory: %s", cfg.Staging.Directory)
 	}
 
-	if cfg.HTTP.Enabled {
-		t.Error("HTTP should be disabled by default")
-	}
 
 	if cfg.Ingestion.MaxConcurrentUploads != 10 ||
 		cfg.Ingestion.MaxConcurrentPerAgent != 10 ||
@@ -86,7 +87,6 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name: "invalid enabled http address",
 			modify: func(c *Config) {
-				c.HTTP.Enabled = true
 				c.HTTP.Address = ""
 			},
 			wantErr: "http.address",
@@ -288,6 +288,9 @@ func TestLoadConfig(t *testing.T) {
 grpc:
   address: "127.0.0.1:9091"
 
+http:
+  address: "127.0.0.1:8081"
+
 database:
   dsn: "postgres://localhost:5432/magnetar"
 
@@ -330,9 +333,10 @@ ingestion:
 		t.Errorf("unexpected grpc address: %s", cfg.GRPC.Address)
 	}
 
-	if cfg.HTTP.Enabled {
-		t.Error("omitted HTTP enabled field should retain its default")
+	if cfg.HTTP.Address != "127.0.0.1:8081" {
+		t.Errorf("unexpected http address: %s", cfg.HTTP.Address)
 	}
+
 
 	if cfg.Staging.Directory != "/custom/magnetar-staging" {
 		t.Errorf("staging directory = %q, want %q", cfg.Staging.Directory, "/custom/magnetar-staging")

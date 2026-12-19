@@ -2,7 +2,6 @@ grpc:
   address: "127.0.0.1:9090"
 
 http:
-  enabled: true
   address: "127.0.0.1:8080"
 
 database:
