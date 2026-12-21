@@ -13,6 +13,28 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
+// PassStats describes one cleanup pass.
+type PassStats struct {
+	Expired       int
+	Removed       int // staging files that existed and were removed
+	ReleasedBytes int64
+	Failures      int // per-session failures; each is retried next pass
+	Duration      time.Duration
+	Err           error
+}
+
+// Observer receives one report per pass. It must not block.
+type Observer interface{ PassFinished(PassStats) }
+
+type Config struct {
+	Interval     time.Duration
+	StagingGrace time.Duration
+	BatchSize    int
+
+	Observer  Observer          // optional
+	OnRemoved func(bytes int64) // optional: called after a real removal; release the staging quota here
+}
+
 type StagingCleanupCandidate struct {
 	ID    string
 	State ingestion.UploadState
@@ -21,12 +43,6 @@ type Repository interface {
 	ExpireUploads(ctx context.Context, now time.Time, limit int) (int, error)
 	ListStagingCleanupCandidates(ctx context.Context, olderThan time.Time, afterID string, limit int) ([]StagingCleanupCandidate, error)
 	MarkStagingDeleted(ctx context.Context, sessionID string, expectedState ingestion.UploadState, now time.Time) error
-}
-
-type Config struct {
-	Interval     time.Duration
-	StagingGrace time.Duration
-	BatchSize    int
 }
 
 type Worker struct {
@@ -65,11 +81,11 @@ func New(
 	}
 
 	return &Worker{
-		repo:    repo,
-		storage: storage,
-		logger:  logger,
-		config:  config,
-		now:     time.Now,
+		repo:         repo,
+		storage:      storage,
+		logger:       logger,
+		config:       config,
+		now:          time.Now,
 		releaseQuota: releaseQuota,
 	}, nil
 }
@@ -97,20 +113,26 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 func (w *Worker) runOnce(ctx context.Context) error {
-	now := w.now().UTC()
+	start := time.Now()
+	var stats PassStats
 
-	if err := w.expireUploads(ctx, now); err != nil {
-		return err
+	now := w.now().UTC()
+	err := w.expireUploads(ctx, now, &stats)
+	if err == nil {
+		err = w.cleanupStaging(ctx, now.Add(-w.config.StagingGrace), &stats)
 	}
 
-	cutoff := now.Add(-w.config.StagingGrace)
-
-	return w.cleanupStaging(ctx, cutoff)
+	stats.Duration, stats.Err = time.Since(start), err
+	if w.config.Observer != nil && ctx.Err() == nil { // a cancelled pass is shutdown, not a result
+		w.config.Observer.PassFinished(stats)
+	}
+	return err
 }
 
 func (w *Worker) expireUploads(
 	ctx context.Context,
 	now time.Time,
+	stats *PassStats,
 ) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -126,6 +148,8 @@ func (w *Worker) expireUploads(
 			return err
 		}
 
+		stats.Expired += count
+
 		if count < w.config.BatchSize {
 			return nil
 		}
@@ -135,6 +159,7 @@ func (w *Worker) expireUploads(
 func (w *Worker) cleanupStaging(
 	ctx context.Context,
 	cutoff time.Time,
+	stats *PassStats,
 ) error {
 	var (
 		afterID string
@@ -166,24 +191,8 @@ func (w *Worker) cleanupStaging(
 			if err := ctx.Err(); err != nil {
 				return errors.Join(passErr, err)
 			}
-			file, err := w.storage.Open(candidate.ID)
-			if err != nil {
-				if !errors.Is(err, staging.ErrStagingFileMissing) {
-					return errors.Join(passErr, err)
-				}
-			} else {
-				defer file.Close()
-			}
 
-			var fileSize int64
-			if err == nil {
-				info, statErr := file.Stat()
-				if statErr != nil {
-					return errors.Join(passErr, err)
-				}
-				fileSize = info.Size()
-			}
-
+			size, existed := w.stagedSize(candidate.ID)
 			if err := w.storage.Remove(candidate.ID); err != nil {
 				w.logger.Error(
 					"failed to remove staging file",
@@ -194,7 +203,13 @@ func (w *Worker) cleanupStaging(
 				passErr = errors.Join(passErr, err)
 				continue
 			}
-			_ = w.releaseQuota(fileSize)
+			if existed { // a retry after a failed marker update finds the file gone: nothing to count or release twice
+				stats.Removed++
+				stats.ReleasedBytes += size
+				if w.config.OnRemoved != nil && size > 0 {
+					w.config.OnRemoved(size)
+				}
+			}
 
 			if err := w.repo.MarkStagingDeleted(
 				ctx,
@@ -202,6 +217,7 @@ func (w *Worker) cleanupStaging(
 				candidate.State,
 				w.now().UTC(),
 			); err != nil {
+				stats.Failures++
 				w.logger.Error(
 					"failed to mark staging file deleted",
 					"session_id", candidate.ID,
@@ -216,4 +232,18 @@ func (w *Worker) cleanupStaging(
 			return passErr
 		}
 	}
+}
+
+// stagedSize reports the staging file's size and whether it still exists.
+func (w *Worker) stagedSize(sessionID string) (int64, bool) {
+	f, err := w.storage.Open(sessionID)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, true
+	}
+	return info.Size(), true
 }

@@ -3,7 +3,6 @@ package grpc
 import (
 	"context"
 	"errors"
-	"math"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/repository"
@@ -58,10 +57,6 @@ func (h *ManagementHandler) GetConfig(ctx context.Context, req *pb.GetConfigRequ
 	principal, err := agent.PrincipalFromContext(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "authentication required")
-	}
-
-	if req.KnownRevision > math.MaxInt64 {
-		return nil, status.Error(codes.InvalidArgument, "known revision exceeds supported range")
 	}
 
 	result, err := h.AgentSvc.GetConfig(ctx, principal.AgentID, int64(req.KnownRevision))

@@ -16,6 +16,10 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 )
 
+type CommitObserver interface {
+	CommitFinished(result, code string, took time.Duration)
+}
+
 type SchedulerConfig struct {
 	BatchSize     int
 	ScanInterval  time.Duration
@@ -27,6 +31,8 @@ type SchedulerConfig struct {
 
 	// Nil discards logs.
 	Logger *slog.Logger
+
+	Observer CommitObserver
 }
 
 type ObjectStore interface {
@@ -65,6 +71,8 @@ type UploadCommitService struct {
 
 	workers sync.WaitGroup
 	close   sync.Once
+
+	observer CommitObserver
 
 	logger             *slog.Logger
 	now                func() time.Time
@@ -140,6 +148,7 @@ func NewUploadCommitService(
 		cancel:             cancel,
 		inFlight:           make(map[string]*CommitJob),
 		config:             config,
+		observer:           config.Observer,
 		logger:             logger,
 		now:                func() time.Time { return time.Now().UTC() },
 		scanBackoffInitial: defaultScanBackoffInitial,
@@ -210,7 +219,9 @@ func (s *UploadCommitService) Commit(ctx context.Context, upload ingestion.Uploa
 
 func (s *UploadCommitService) runWorker() {
 	for job := range s.jobs {
+		start := time.Now()
 		err := s.promoteWithRecover(job.upload)
+		s.observePromotion(err, time.Since(start))
 		if err != nil {
 			// Record BEFORE leaving inFlight so a scan cannot resubmit the
 			// session before its next_retry_at is stored.
@@ -222,6 +233,25 @@ func (s *UploadCommitService) runWorker() {
 		delete(s.inFlight, job.upload.ID)
 		close(job.done)
 		s.mu.Unlock()
+	}
+}
+
+func (s *UploadCommitService) observePromotion(err error, took time.Duration) {
+	if s.observer == nil {
+		return
+	}
+	switch {
+	case err == nil:
+		s.observer.CommitFinished("success", "", took)
+	case s.ctx.Err() != nil: // shutdown interrupted it: not the upload's fault
+		s.observer.CommitFinished("cancelled", "", took)
+	default:
+		code, permanent := classify(err)
+		result := "retry"
+		if permanent {
+			result = "rejected"
+		}
+		s.observer.CommitFinished(result, code, took)
 	}
 }
 

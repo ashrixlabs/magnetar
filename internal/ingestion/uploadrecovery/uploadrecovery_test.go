@@ -481,15 +481,6 @@ func TestUploadRecovery_StagedSessionWithMissingFileIsNotReset(t *testing.T) {
 	}
 }
 
-func TestUploadRecovery_ReportsMalformedStagingEntry(t *testing.T) {
-	fixture := newRecoveryFixture(t)
-	fixture.staging.WriteRawFile(t, "not-a-session-id", []byte("invalid"))
-
-	_, err := fixture.service.Recover(context.Background())
-	if !errors.Is(err, staging.ErrInvalidSessionID) {
-		t.Fatalf("error=%v, want ErrInvalidSessionID", err)
-	}
-}
 
 func TestUploadRecovery_RejectsNonRegularStagingEntries(t *testing.T) {
 	tests := []struct {

@@ -29,6 +29,10 @@ proto:
 .PHONY: test-server test-integration
 
 test-server-sqlite:
+	MAGNETAR_TEST_S3_ENDPOINT=http://localhost:9000 \
+	MAGNETAR_TEST_S3_BUCKET=magnetar-test \
+	MAGNETAR_TEST_S3_ACCESS_KEY=admin \
+	MAGNETAR_TEST_S3_SECRET_KEY=password123 \
 	go test -race ./...
 
 test-server-postgresql:

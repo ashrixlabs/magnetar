@@ -62,11 +62,38 @@ Agents initiate outbound gRPC connections to the server over TLS. The current v0
 
 ## Main components
 
--   **Server:** control and ingestion endpoint, authentication, upload coordination, and background workers.
+-   **Server:** control and ingestion endpoint, HTTP management API, authentication, upload coordination, and background workers.
 -   **Agent:** local source scanner and outbound transfer client.
 -   **Metadata database:** durable state for agents, sources, sessions, content objects, and versions.
 -   **Staging storage:** temporary upload data on the server.
 -   **Object storage:** durable content storage using S3-compatible APIs.
+
+## HTTP management and observability
+
+The central server exposes an HTTP management API in addition to its gRPC
+transport. The HTTP listener is configured by `http.address`.
+
+Operational endpoints:
+
+- `GET /healthz` is a liveness check.
+- `GET /readyz` checks configured database and object-storage dependencies.
+- `GET /metrics` exposes Prometheus metrics from the server's private metrics
+  registry.
+
+Health, readiness, metrics, and login are public endpoints. Management routes
+under `/api` require an authenticated session. Login creates an HTTP-only
+session cookie and returns a CSRF token; state-changing `/api` requests must
+send that token in `X-CSRF-Token`. Sessions use idle and maximum lifetime
+timeouts and protect login attempts with rate limiting.
+
+The HTTP API provides administrative routes for sources, agents and agent
+credentials, ingested versions and version content, and upload sessions.
+The management API is not a replacement for the gRPC ingestion transport.
+
+The HTTP server requires admin credentials supplied through
+`MAGNETAR_ADMIN_PASSWORD_HASH` or `MAGNETAR_ADMIN_PASSWORD`. The hash form is
+preferred. See [Configuration](07-configuration.md#http-admin-credentials)
+for setup details.
 
 ## What Magnetar is not
 

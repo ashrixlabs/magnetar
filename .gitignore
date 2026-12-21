@@ -13,5 +13,4 @@ tmp/
 *.sqlite-shm
 *.sqlite-wal
 vendor/
-internal/transport/http/
 cmd/magnetar-agent/

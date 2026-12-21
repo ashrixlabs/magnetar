@@ -34,6 +34,33 @@ server and edge agents.
 | `grpc.address` | string | `127.0.0.1:9090` | `127.0.0.1:9090` | Yes | TCP host and port for the gRPC listener. It must use a valid `host:port` address. |
 | `http.address` | string | `127.0.0.1:8080` | `127.0.0.1:8080` | Yes | HTTP host and port. It must use a valid `host:port` address. |
 
+### HTTP admin credentials
+
+The HTTP management API is enabled with the server HTTP listener and requires
+admin credentials. Configure one of these environment variables:
+
+- `MAGNETAR_ADMIN_PASSWORD_HASH`: a precomputed Argon2id PHC hash. This is the
+  preferred option because it avoids keeping plaintext in deployment
+  configuration or environment files.
+- `MAGNETAR_ADMIN_PASSWORD`: a plaintext password of at least 8 characters.
+  The server hashes it in memory at startup and removes the environment
+  variable after resolving credentials.
+
+If both variables are set, `MAGNETAR_ADMIN_PASSWORD_HASH` takes precedence and
+the plaintext password is ignored. Startup fails if neither is configured or
+if the configured hash/password is invalid.
+
+Example plaintext setup:
+
+```bash
+export MAGNETAR_ADMIN_PASSWORD='change-me'
+./magnetar-server start --config configs/magnetar.yaml
+```
+
+Use `MAGNETAR_ADMIN_PASSWORD_HASH` for production deployments. The value must
+be a valid accepted Argon2id PHC string; manage and generate it through an
+appropriate secret-management process.
+
 ### Database
 
 | Key | Type | Example | Default | Required | Explanation |

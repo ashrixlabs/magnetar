@@ -78,6 +78,14 @@ Configure at minimum:
 - Object storage.
 - Worker and resource limits.
 
+Configure HTTP admin credentials before starting the server. The preferred
+form is `MAGNETAR_ADMIN_PASSWORD_HASH`; for local development,
+`MAGNETAR_ADMIN_PASSWORD` can be used with a password of at least 8 characters:
+
+```bash
+export MAGNETAR_ADMIN_PASSWORD='change-me'
+```
+
 Start the server:
 
 ```bash
@@ -85,8 +93,10 @@ Start the server:
 ```
 
 The server loads, validates, and applies the configuration before listening.
-The `http.enabled` setting is currently reserved and does not start an HTTP
-listener.
+The HTTP listener at `http.address` provides `GET /healthz`, `GET /readyz`,
+and `GET /metrics`, plus the authenticated management API under `/api`.
+See [Configuration](07-configuration.md#http-admin-credentials) for credential
+details.
 
 ### 6. Create an agent identity
 
@@ -126,8 +136,10 @@ The following workflows are not available in the current implementation:
 - Edge-agent source configuration and scanning.
 - Outbound agent credential use.
 - File discovery and resumable chunk transfer from a running agent.
-- Management HTTP API and management UI.
 - Downstream outbox delivery.
+
+The HTTP management API is implemented, but its web management UI may not
+yet be available or complete in every deployment.
 
 Do not assume that a server is a complete end-to-end ingestion deployment until
 these components are implemented and verified.

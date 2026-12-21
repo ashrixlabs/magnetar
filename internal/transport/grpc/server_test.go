@@ -164,7 +164,7 @@ func newTestGRPCServer(t *testing.T) *testGRPCServer {
 		slog.Default(),
 		agentService,
 		grpcTransport.NewManagementHandler(&mockManagementService{}),
-		grpcTransport.NewIngestionHandler(&uploadOpenerStub{}),
+		grpcTransport.NewIngestionHandler(&uploadOpenerStub{}, nil),
 	)
 
 	serveErr := make(chan error, 1)
@@ -404,7 +404,7 @@ func TestUploadChunk_ResourceExhaustedIncludesRetryInfo(t *testing.T) {
 		slog.Default(),
 		agentService,
 		grpcTransport.NewManagementHandler(&mockManagementService{}),
-		grpcTransport.NewIngestionHandler(opener),
+		grpcTransport.NewIngestionHandler(opener, nil),
 	)
 
 	serveErr := make(chan error, 1)

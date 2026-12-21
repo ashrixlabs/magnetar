@@ -8,9 +8,14 @@ import (
 	"time"
 )
 
+type RunObserver interface {
+	RunFinished(result Result, took time.Duration, err error)
+}
+
+
 type RunnerConfig struct {
 	Interval time.Duration
-	Metrics  *Metrics
+	Observer  RunObserver
 }
 
 type Runner struct {
@@ -82,9 +87,11 @@ func (r *Runner) Run(ctx context.Context) error {
 }
 
 func (r *Runner) runOnce(ctx context.Context) error {
+	start := time.Now()
+
 	result, err := r.service.RunOnce(ctx)
-	if r.config.Metrics != nil {
-		r.config.Metrics.RecordRun(result, err, time.Now())
+	if r.config.Observer != nil {
+		r.config.Observer.RunFinished(result, time.Since(start), err)
 	}
 	if err != nil {
 		return fmt.Errorf("run reconciliation: %w", err)

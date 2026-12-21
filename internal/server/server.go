@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -13,7 +14,9 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/background/cleanup"
 	"github.com/ashrixlabs/magnetar/internal/background/reconciliation"
 	"github.com/ashrixlabs/magnetar/internal/config"
-	// "github.com/ashrixlabs/magnetar/internal/ingestion"
+	"github.com/ashrixlabs/magnetar/internal/metrics"
+
+	"github.com/ashrixlabs/magnetar/internal/ingestion/adminservice"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/backpressure"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/orchestration"
 	"github.com/ashrixlabs/magnetar/internal/ingestion/uploadcommit"
@@ -22,7 +25,8 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 	"github.com/ashrixlabs/magnetar/internal/storage/staging"
 	grpcTransport "github.com/ashrixlabs/magnetar/internal/transport/grpc"
-	// httpTransport "github.com/ashrixlabs/magnetar/internal/transport/http"
+	httpTransport "github.com/ashrixlabs/magnetar/internal/transport/http"
+	"github.com/ashrixlabs/magnetar/internal/transport/http/auth"
 )
 
 // Options are optional knobs, mainly for tests.
@@ -32,6 +36,8 @@ type Options struct {
 	Listener net.Listener
 
 	Tuning Tuning
+
+	AdminPassHash string
 
 	DisableReconciliation bool
 }
@@ -59,7 +65,7 @@ type Server struct {
 	stagingStorage staging.Storage
 
 	grpcServer *grpcTransport.Server
-	// httpServer *httpTransport.Server
+	httpServer *httpTransport.Server
 	ingestion  *orchestration.IngestionOrchestrationService
 	committer  *uploadcommit.UploadCommitService
 	listenFn   func(network, address string) (net.Listener, error)
@@ -75,12 +81,19 @@ func NewServer(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Se
 		return nil, err
 	}
 
+	// Load Admin Auth Credentials from environment
+	hash, err := auth.ResolveAdminHash(os.Getenv, logger)
+	if err != nil {
+		return nil, fmt.Errorf("auth credentials: %w", err)
+	}
+	os.Unsetenv("MAGNETAR_ADMIN_PASSWORD")
+
 	deps, err := OpenDependencies(ctx, cfg, logger)
 	if err != nil {
 		return nil, err
 	}
 
-	srv, err := NewServerWithDependencies(ctx, cfg, logger, deps, Options{})
+	srv, err := NewServerWithDependencies(ctx, cfg, logger, deps, Options{AdminPassHash: hash})
 	if err != nil {
 		if cerr := deps.close(); cerr != nil {
 			err = errors.Join(err, fmt.Errorf("cleanup failed server initialization: %w", cerr))
@@ -140,16 +153,15 @@ func NewServerWithDependencies(
 		"staging_bytes", recoveryResult.TotalStagingBytes,
 	)
 
+	// Metrics For Prometheus
+	prometheusMetrics := metrics.New()
+
 	var reconciler *reconciliation.Runner
-	// reconcileMetrics := reconciliation.NewMetrics()
 	if !opts.DisableReconciliation {
 		reconciliationService, err := reconciliation.New(
 			repositories.ContentObjects,
 			deps.ObjectStore,
-			reconciliation.NewMultiReporter(
-				reconciliation.NewLoggerReporter(logger),
-				// reconcileMetrics,
-			),
+			reconciliation.NewLoggerReporter(logger),
 			reconciliation.Config{
 				BatchSize:     tuning.ReconcileBatchSize,
 				VerifyContent: tuning.ReconcileVerifyContent,
@@ -164,7 +176,7 @@ func NewServerWithDependencies(
 			logger,
 			reconciliation.RunnerConfig{
 				Interval: cfg.Background.RecoveryInterval.Value(),
-				// Metrics:  reconcileMetrics,
+				Observer: prometheusMetrics.ReconciliationObserver(),
 			},
 		)
 		if err != nil {
@@ -208,6 +220,12 @@ func NewServerWithDependencies(
 			Interval:     cfg.Background.CleanupInterval.Value(),
 			StagingGrace: tuning.CleanupStagingGrace,
 			BatchSize:    tuning.CleanupBatchSize,
+			Observer:     prometheusMetrics.CleanupObserver(),
+			OnRemoved: func(n int64) {
+				if err := stagingQuota.Release(n); err != nil {
+					logger.Warn("release staging quota", "bytes", n, "error", err)
+				}
+			},
 		},
 		stagingQuota.Release,
 	)
@@ -230,6 +248,7 @@ func NewServerWithDependencies(
 			ScanInterval:  cfg.Ingestion.PromotionScanInterval.Value(),
 			RetryInterval: cfg.Ingestion.PromotionRetryInterval.Value(),
 			Logger:        logger,
+			Observer:      prometheusMetrics.CommitObserver(),
 		},
 	)
 	if err != nil {
@@ -265,50 +284,39 @@ func NewServerWithDependencies(
 		time.Duration(cfg.Agent.CredentialTTL),
 	)
 	// source service init
-	// sourceService := agent.NewSourceService(repositories.Sources, repositories.Agents)
-
+	sourceService := agent.NewSourceService(repositories.Sources, repositories.Agents)
 
 	// GRPC Transport
 	grpcServer := grpcTransport.New(
 		logger,
 		agentService,
-		&grpcTransport.ManagementHandler{AgentSvc: agentService},
-		&grpcTransport.IngestionHandler{IngestionService: ingestionService},
+		grpcTransport.NewManagementHandler(agentService),
+		grpcTransport.NewIngestionHandler(ingestionService, prometheusMetrics),
 	)
 
-	// HTTP Transport
+	adminIngestion := adminservice.NewAdminService(
+		repositories.Versions,
+		repositories.UploadSessions,
+		repositories.ContentObjects,
+		deps.ObjectStore,
+	)
+	storagePing := func(pingCtx context.Context) error {
+		_, _, err := deps.ObjectStore.List(pingCtx, "", 1)
+		return err
+	}
 
-	// var httpServer *httpTransport.Server
-	// if cfg.HTTP.Enabled {
-	// 	authCfg, err := httpTransport.AuthConfigFromEnv()
-	// 	if err != nil {
-	// 		return nil, fmt.Errorf("initialize http auth config: %w", err)
-	// 	}
-
-	// 	adminIngestion := ingestion.NewAdminService(
-	// 		repositories.Versions,
-	// 		repositories.UploadSessions,
-	// 		repositories.ContentObjects,
-	// 		deps.ObjectStore,
-	// 	)
-	// 	storagePing := func(pingCtx context.Context) error {
-	// 		_, _, err := deps.ObjectStore.List(pingCtx, "", 1)
-	// 		return err
-	// 	}
-
-	// 	httpServer, err = httpTransport.New(logger, httpTransport.Dependencies{
-	// 		AgentService:          agentService,
-	// 		SourceService:         sourceService,
-	// 		AdminIngestion:        adminIngestion,
-	// 		ReconciliationMetrics: reconcileMetrics,
-	// 		DBPing:                repositories.Ping,
-	// 		StoragePing:           storagePing,
-	// 		AuthConfig:            authCfg,
-	// 	})
-	// 	if err != nil {
-	// 		return nil, fmt.Errorf("initialize http server: %w", err)
-	// 	}
-	// }
+	httpServer, err := httpTransport.New(ctx, logger, httpTransport.Dependencies{
+		AgentService:   agentService,
+		SourceService:  sourceService,
+		AdminIngestion: adminIngestion,
+		DBPing:      repositories.Ping,
+		StoragePing: storagePing,
+		Metrics:     prometheusMetrics,
+		AdminHash:   opts.AdminPassHash,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize http server: %w", err)
+	}
 
 	srv := &Server{
 		config:         cfg,
@@ -318,7 +326,7 @@ func NewServerWithDependencies(
 		stagingStorage: deps.Staging,
 		repositories:   repositories,
 		grpcServer:     grpcServer,
-		// httpServer:     httpServer,
+		httpServer:     httpServer,
 		ingestion:      ingestionService,
 		committer:      committer,
 		runDone:        make(chan struct{}),

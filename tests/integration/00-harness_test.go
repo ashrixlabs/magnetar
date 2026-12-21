@@ -34,6 +34,7 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
+const AdminHash = "$argon2i$v=19$m=16,t=2,p=1$MWF3RmpvSEREbVZleDBLT0FpNiswdz09$aWAj74cwzpW219flmuEqzQ"
 const lcChunk = 16 * 1024 // 100_003-byte files = 6 full chunks + a short tail
 
 var errInjected = errors.New("injected failure")
@@ -132,7 +133,7 @@ func NewHarness(t *testing.T) *Harness {
 		DecoratedRepos: decoratedRepos,
 		Staging:        stg,
 		StagingDec:     stg.Decorator(),
-		srvOpts:        server.Options{DisableReconciliation: false},
+		srvOpts:        server.Options{DisableReconciliation: false, AdminPassHash: AdminHash},
 	}
 
 	h.stopServer = func() error { return nil }

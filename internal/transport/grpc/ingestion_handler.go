@@ -19,13 +19,19 @@ type IngestionUploadService interface {
 	FinalizeUpload(ctx context.Context, params ingestion.FinalizeUploadParams) error
 }
 
+type IngestionObserver interface {
+	RecordRejection(err error)
+	ChunkAccepted(bytes int64)
+}
+
 type IngestionHandler struct {
 	pb.UnimplementedIngestionServiceServer
 	IngestionService IngestionUploadService
+	observer         IngestionObserver
 }
 
-func NewIngestionHandler(ingestionService IngestionUploadService) *IngestionHandler {
-	return &IngestionHandler{IngestionService: ingestionService}
+func NewIngestionHandler(ingestionService IngestionUploadService, observer IngestionObserver) *IngestionHandler {
+	return &IngestionHandler{IngestionService: ingestionService, observer: observer}
 }
 
 func (h *IngestionHandler) OpenOrResumeUpload(ctx context.Context, req *pb.OpenOrResumeUploadRequest) (*pb.OpenOrResumeUploadResponse, error) {
@@ -56,6 +62,9 @@ func (h *IngestionHandler) OpenOrResumeUpload(ctx context.Context, req *pb.OpenO
 
 	result, err := h.IngestionService.OpenOrResumeUpload(ctx, domainReq)
 	if err != nil {
+		if h.observer != nil {
+			h.observer.RecordRejection(err)
+		}
 		return nil, mapUploadError(err)
 	}
 
@@ -82,7 +91,14 @@ func (h *IngestionHandler) UploadChunk(ctx context.Context, req *pb.UploadChunkR
 		},
 	)
 	if err != nil {
+		if h.observer != nil {
+			h.observer.RecordRejection(err)
+		}
 		return nil, mapUploadError(err)
+	}
+
+	if h.observer != nil && !result.Duplicate {
+		h.observer.ChunkAccepted(int64(len(req.GetData())))
 	}
 
 	return &proto.UploadChunkResponse{

@@ -120,17 +120,16 @@ func (s *Server) Run(parent context.Context) error {
 		serveErr <- s.grpcServer.Serve(listener)
 	}()
 
-	// // 4. Start the optional HTTP listener.
-	// httpServeErr := make(chan error, 1)
-	// 	httpListener, err := s.listenFn("tcp", s.config.HTTP.Address)
-	// 	if err != nil {
-	// 		return fmt.Errorf("listen http: %w", err)
-	// 	}
-	// 	go func() {
-	// 		httpServeErr <- s.httpServer.Serve(httpListener)
-	// 	}()
+	// 4. Start the optional HTTP listener.
+	httpServeErr := make(chan error, 1)
+	httpListener, err := s.listenFn("tcp", s.config.HTTP.Address)
+	if err != nil {
+		return fmt.Errorf("listen http: %w", err)
+	}
+	go func() {
+		httpServeErr <- s.httpServer.Serve(httpListener)
+	}()
 
-	
 	s.markReady()
 
 	select {
@@ -144,16 +143,15 @@ func (s *Server) Run(parent context.Context) error {
 		if err != nil {
 			return fmt.Errorf("grpc server failed: %w", err)
 		}
-
 		return fmt.Errorf("grpc server stopped unexpectedly")
-	// case err := <-httpServeErr:
-	// 	if runCtx.Err() != nil {
-	// 		return nil
-	// 	}
-	// 	if err != nil {
-	// 		return fmt.Errorf("http server failed: %w", err)
-	// 	}
-	// 	return fmt.Errorf("http server stopped unexpectedly")
+	case err := <-httpServeErr:
+		if runCtx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("http server failed: %w", err)
+		}
+		return fmt.Errorf("http server stopped unexpectedly")
 	case err := <-workerErr:
 		if runCtx.Err() != nil {
 			return nil
@@ -219,14 +217,14 @@ func (s *Server) shutdown(cancel context.CancelFunc, wasStarted bool) {
 		}
 	}
 
-	// if s.httpServer != nil {
-	// 	if err := s.httpServer.Shutdown(shutdownCtx); err != nil {
-	// 		shutdownErr = errors.Join(
-	// 			shutdownErr,
-	// 			fmt.Errorf("stop http server: %w", err),
-	// 		)
-	// 	}
-	// }
+	if s.httpServer != nil {
+		if err := s.httpServer.Shutdown(shutdownCtx); err != nil {
+			shutdownErr = errors.Join(
+				shutdownErr,
+				fmt.Errorf("stop http server: %w", err),
+			)
+		}
+	}
 
 	if s.ingestion != nil {
 		s.ingestion.Close()

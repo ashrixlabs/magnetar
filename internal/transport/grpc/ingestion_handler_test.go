@@ -57,7 +57,7 @@ func (s *uploadOpenerStub) FinalizeUpload(
 
 func TestOpenOrResumeUpload_RequiresAuthentication(t *testing.T) {
 	stub := &uploadOpenerStub{}
-	handler := NewIngestionHandler(stub)
+	handler := NewIngestionHandler(stub, nil)
 
 	_, err := handler.OpenOrResumeUpload(
 		context.Background(),
@@ -73,7 +73,7 @@ func TestOpenOrResumeUpload_RequiresAuthentication(t *testing.T) {
 }
 
 func TestOpenOrResumeUpload_RejectsNilRequest(t *testing.T) {
-	handler := NewIngestionHandler(&uploadOpenerStub{})
+	handler := NewIngestionHandler(&uploadOpenerStub{}, nil)
 
 	_, err := handler.OpenOrResumeUpload(context.Background(), nil)
 
@@ -84,7 +84,7 @@ func TestOpenOrResumeUpload_RejectsNilRequest(t *testing.T) {
 
 func TestFinalizeUpload_DelegatesAuthenticatedSession(t *testing.T) {
 	stub := &uploadOpenerStub{}
-	handler := NewIngestionHandler(stub)
+	handler := NewIngestionHandler(stub, nil)
 	ctx := agent.ContextWithPrincipal(
 		context.Background(),
 		agent.Principal{AgentID: "agent-1"},
@@ -108,7 +108,7 @@ func TestFinalizeUpload_DelegatesAuthenticatedSession(t *testing.T) {
 }
 
 func TestFinalizeUpload_RejectsNilRequest(t *testing.T) {
-	handler := NewIngestionHandler(&uploadOpenerStub{})
+	handler := NewIngestionHandler(&uploadOpenerStub{}, nil)
 
 	_, err := handler.FinalizeUpload(context.Background(), nil)
 	if status.Code(err) != codes.InvalidArgument {
