@@ -176,8 +176,7 @@ func AuthenticationUnary(authenticator AgentAuthenticator, now func() time.Time)
 }
 
 func extractBearerCredential(ctx context.Context) (string, error) {
-	values := metadata.ValueFromIncomingContext(ctx, "authorization")
-
+	values := metadata.ValueFromIncomingContext(ctx, authorizationHeader)
 	if len(values) != 1 {
 		return "", status.Error(codes.Unauthenticated, "unauthenticated")
 	}

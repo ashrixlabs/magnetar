@@ -233,7 +233,7 @@ func (s *UploadChunkService) UploadChunk(ctx context.Context, params ingestion.U
 		}
 		// Unknown outcome: reconcile from the  file size if we can.
 		// If stat fails, keep the reservation(conservative; recovery recomputes)
-		if info, err := file.Stat(); err != nil {
+		if info, err := file.Stat(); err == nil {
 			_ = reservation.Finish(max(info.Size()-oldSize, 0))
 		}
 	}()

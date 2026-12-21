@@ -10,13 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
-	// "github.com/ashrixlabs/magnetar/internal/storage"
 )
-
-// export MAGNETAR_TEST_S3_ENDPOINT="http://localhost:9000"
-// export MAGNETAR_TEST_S3_BUCKET="magnetar-content"
-// export MAGNETAR_TEST_S3_ACCESS_KEY="admin"
-// export MAGNETAR_TEST_S3_SECRET_KEY="password123"
 
 func TestStoreIntegration(t *testing.T) {
 	endpoint := os.Getenv("MAGNETAR_TEST_S3_ENDPOINT")

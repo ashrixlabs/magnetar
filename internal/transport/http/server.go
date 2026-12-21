@@ -92,6 +92,7 @@ func New(ctx context.Context, logger *slog.Logger, deps Dependencies) (*Server, 
 	router.HandleFunc("GET /api/versions", versions.List)
 	router.HandleFunc("GET /api/versions/{version_id}", versions.Get)
 	router.HandleFunc("GET /api/versions/{version_id}/content", versions.GetContent)
+	router.HandleFunc("GET /api/versions/{version_id}/url", versions.GetSignedUrl)
 
 	// Upload Sessions
 	router.HandleFunc("GET /api/uploads", uploads.List)

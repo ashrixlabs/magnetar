@@ -14,7 +14,6 @@ import (
 	"github.com/ashrixlabs/magnetar/internal/storage/s3"
 )
 
-
 // ObjectStore owns a real *s3.Store backed by an external S3-compatible
 type ObjectStore struct {
 	Store  *s3.Store
@@ -168,12 +167,13 @@ func (o *ObjectStore) cleanupSeeded(t testing.TB) {
 type ObjectStoreDecorator struct {
 	store *s3.Store
 
-	PutFn    func(ctx context.Context, key string, body io.Reader, size int64, hash []byte) (s3.ObjectInfo, error)
-	HeadFn   func(ctx context.Context, key string) (s3.ObjectInfo, error)
-	GetFn    func(ctx context.Context, key string) (io.ReadCloser, error)
-	DeleteFn func(ctx context.Context, key string) error
-	VerifyFn func(ctx context.Context, objectKey string, expectedSHA256 []byte, expectedSize int64) (bool, error)
-	ListFn   func(ctx context.Context, continuationToken string, limit int32) ([]s3.ObjectInfo, string, error)
+	PutFn          func(ctx context.Context, key string, body io.Reader, size int64, hash []byte) (s3.ObjectInfo, error)
+	HeadFn         func(ctx context.Context, key string) (s3.ObjectInfo, error)
+	GetFn          func(ctx context.Context, key string) (io.ReadCloser, error)
+	GetSignedURLFn func(ctx context.Context, key string, ttl time.Duration) (string, error)
+	DeleteFn       func(ctx context.Context, key string) error
+	VerifyFn       func(ctx context.Context, objectKey string, expectedSHA256 []byte, expectedSize int64) (bool, error)
+	ListFn         func(ctx context.Context, continuationToken string, limit int32) ([]s3.ObjectInfo, string, error)
 }
 
 func (d *ObjectStoreDecorator) Put(ctx context.Context, key string, body io.Reader, size int64, hash []byte) (s3.ObjectInfo, error) {
@@ -195,6 +195,13 @@ func (d *ObjectStoreDecorator) Get(ctx context.Context, key string) (io.ReadClos
 		return d.GetFn(ctx, key)
 	}
 	return d.store.Get(ctx, key)
+}
+
+func (d *ObjectStoreDecorator) GetSignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if d.GetSignedURLFn != nil {
+		return d.GetSignedURLFn(ctx, key, ttl)
+	}
+	return d.store.GetSignedURL(ctx, key, ttl)
 }
 
 func (d *ObjectStoreDecorator) Delete(ctx context.Context, key string) error {

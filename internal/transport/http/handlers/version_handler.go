@@ -111,6 +111,8 @@ func (h *versionHandler) Get(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toVersionResponse(v))
 }
 
+
+
 func (h *versionHandler) GetContent(w http.ResponseWriter, r *http.Request) {
 	versionID := r.PathValue("version_id")
 	v, reader, err := h.admin.OpenVersionContent(r.Context(), versionID)
@@ -128,4 +130,29 @@ func (h *versionHandler) GetContent(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	_, _ = io.Copy(w, reader)
+}
+
+
+// Get name and S3 Signed Url
+func (h *versionHandler) GetSignedUrl(w http.ResponseWriter, r *http.Request) {
+	versionID := r.PathValue("version_id")
+	if r.URL.Query().Get("ttl") == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "missing ttl")
+		return
+	}
+	ttl, err := time.ParseDuration(r.URL.Query().Get("ttl"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid ttl")
+		return
+	}
+	v, signedUrl, err := h.admin.GetSignedUrl(r.Context(), versionID, ttl)
+	if err != nil {
+		mapServiceError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"name": v.RelativePath,
+		"signed_url": signedUrl,
+	})
 }

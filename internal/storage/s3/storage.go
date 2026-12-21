@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"time"
 )
 
 type ObjectStore interface {
 	Head(ctx context.Context, key string) (ObjectInfo, error)
 	Put(ctx context.Context, objectKey string, reader io.Reader, size int64, sha256 []byte) (ObjectInfo, error)
 	Get(ctx context.Context, key string) (io.ReadCloser, error)
+	GetSignedURL(ctx context.Context, key string, ttl time.Duration) (string, error)
 	Delete(ctx context.Context, key string) error
 	Verify(ctx context.Context, key string, expectedSHA256 []byte, expectedSize int64) (bool, error)
 	List(ctx context.Context, continuationToken string, limit int32) ([]ObjectInfo, string, error)

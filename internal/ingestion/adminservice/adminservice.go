@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/ashrixlabs/magnetar/internal/ingestion"
 	"github.com/google/uuid"
@@ -25,6 +26,7 @@ type AdminContentObjectRepository interface {
 
 type ObjectGetter interface {
 	Get(ctx context.Context, key string) (io.ReadCloser, error)
+	GetSignedURL(ctx context.Context, key string, ttl time.Duration) (string, error)
 }
 
 // AdminService provides read-only administrative inspection of ingested versions
@@ -117,4 +119,23 @@ func (s *AdminService) GetUpload(ctx context.Context, id string) (ingestion.Uplo
 		return ingestion.UploadSession{}, fmt.Errorf("%w: invalid upload_id", ingestion.ErrInvalidUploadRequest)
 	}
 	return s.uploads.GetByID(ctx, id)
+}
+
+func (s *AdminService) GetSignedUrl(ctx context.Context, id string, ttl time.Duration) (ingestion.IngestedVersion, string, error) {
+	version, err := s.GetVersion(ctx, id)
+	if err != nil {
+		return ingestion.IngestedVersion{}, "", err
+	}
+
+	obj, err := s.objects.GetBySHA256(ctx, version.ContentSHA256)
+	if err != nil {
+		return ingestion.IngestedVersion{}, "", fmt.Errorf("lookup content object: %w", err)
+	}
+
+	signedUrl, err := s.store.GetSignedURL(ctx, obj.ObjectKey, ttl)
+	if err != nil {
+		return ingestion.IngestedVersion{}, "", fmt.Errorf("open content object stream: %w", err)
+	}
+
+	return version, signedUrl, nil
 }

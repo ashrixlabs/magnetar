@@ -35,14 +35,14 @@ finished. The edge agent has not been implemented yet.
 | 3 | Upload protocol | Complete | Upload start, resumable chunk transfer, durable offsets, exact retry handling, upload finalization, SHA-256 verification, and upload commit orchestration. |
 | 4 | Staging and promotion | Complete | Filesystem staging, staging quota admission, concurrent staging limits, staged upload promotion, S3 multipart upload support, and promotion queues/workers. |
 | 5 | Background recovery | Complete | Startup staging recovery, reconciliation with object storage, orphan handling, cleanup scheduling, and bounded cleanup behavior. |
-| 6 | Central repositories | Hardening | SQLite and PostgreSQL repositories support server state and transactions. Verify transaction semantics, close/reopen behavior, locking, and backend parity with integration tests. |
-| 7 | Server integration testing | Hardening | Test the complete upload lifecycle across gRPC, repositories, staging storage, and S3-compatible storage. This is the current primary testing track. |
-| 8 | Failure-model testing | Next | Inject and verify failures across every durable boundary, then document the resulting state and recovery behavior. |
-| 9 | Process restart testing | Next | Start the server as a separate process, interrupt it at controlled points, restart it with the same database and staging directory, and verify recovery. |
-| 10 | Downstream outbox | Next | Persist downstream delivery events transactionally, publish or dispatch events reliably, track delivery attempts, and retry failed deliveries without duplicates. |
-| 11 | Management API | Planned | Complete the externally usable management surface for agents, sources, uploads, versions, operations, credentials, and system status. |
-| 12 | Management UI | Planned | Build the operator interface for viewing agents and sources, managing credentials and configuration, monitoring ingestion, inspecting versions, and resolving failures. |
-| 13 | Edge agent | Planned | Implement source configuration, filesystem scanning, path safety, agent credential use, source change detection, resumable outbound uploads, retries, local state, and shutdown recovery. |
+| 6 | Central repositories | Complete | SQLite and PostgreSQL repositories support server state and transactions. Verify transaction semantics, close/reopen behavior, locking, and backend parity with integration tests. |
+| 7 | Server integration testing | Complete | Test the complete upload lifecycle across gRPC, repositories, staging storage, and S3-compatible storage. This is the current primary testing track. |
+| 8 | Failure-model testing | Complete | Inject and verify failures across every durable boundary, then document the resulting state and recovery behavior. |
+| 9 | Process restart testing | Hardening | Start the server as a separate process, interrupt it at controlled points, restart it with the same database and staging directory, and verify recovery. |
+| 10 | Management API | Complete | Complete the externally usable management surface for agents, sources, uploads, versions, operations, credentials, and system status. |
+| 11 | Edge agent | Next | Implement source configuration, filesystem scanning, path safety, agent credential use, source change detection, resumable outbound uploads, retries, local state, and shutdown recovery. |
+| 12 | Downstream outbox | Next | Persist downstream delivery events transactionally, publish or dispatch events reliably, track delivery attempts, and retry failed deliveries without duplicates. |
+| 13 | Management UI | Next | Build the operator interface for viewing agents and sources, managing credentials and configuration, monitoring ingestion, inspecting versions, and resolving failures. |
 | 14 | End-to-end agent/server testing | Planned | Run real agent and server processes through scan, transfer, promotion, restart, and failure scenarios. |
 | 15 | Operational readiness | Planned | Document deployment, backup and restore, monitoring, security, upgrades, resource sizing, troubleshooting, and release procedures. |
 

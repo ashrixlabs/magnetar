@@ -35,9 +35,9 @@ ingestion:
   max_concurrent_per_agent: 10
   max_concurrent_staging: 10
   operation_timeout: "10s"
-  upload_session_ttl: "10s"
+  upload_session_ttl: "3h"
   max_chunk_bytes: 10000
-  max_staging_bytes: 4096
+  max_staging_bytes: 100000000000
   # Number of files that can be verified concurrently.
   max_concurrent_finalizations: 4
   # Additional distinct jobs waiting for a worker.
