@@ -7,30 +7,48 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/ashrixlabs/magnetar/proto;proto";
 
-
 //Agent to the Server
 service ManagementService {
+  // Heartbeat
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  // Config
   rpc GetConfig(GetConfigRequest) returns (GetConfigResponse);
 }
 
 message HeartbeatRequest {
-  int64 applied_config_revision = 1;
-  proto.AgentHealth health = 3;
+  int64             applied_config_revision = 1;
+  proto.AgentHealth health                  = 3;
 }
 
 message HeartbeatResponse {
-  google.protobuf.Timestamp server_time = 1;
-  int64 latest_config_revision = 2;
+  google.protobuf.Timestamp server_time            = 1;
+  int64                     latest_config_revision = 2;
 }
 
 message GetConfigRequest {
   int64 known_revision = 1;
 }
 
+message Source {
+  string                     id                = 1;
+  string                    agent_id          = 2;
+  string                    name              = 3;
+  string                    root_path_label   = 4;
+  bool                      enabled           = 5;
+  int32                     scan_interval_sec = 6;
+  int64                     max_file_bytes    = 7;
+  google.protobuf.Timestamp created_at        = 8;
+  google.protobuf.Timestamp updated_at        = 9;
+}
+
+message Config {
+  repeated Source sources = 1;
+
+}
+
 message GetConfigResponse {
-  int64 revision = 1;
-  bytes config_json = 2;
-  google.protobuf.Timestamp updated_at = 3;
-  bool not_modified = 4;
+  int64                     revision     = 1;
+  Config                    config       = 2;
+  google.protobuf.Timestamp updated_at   = 3;
+  bool                      not_modified = 4;
 }

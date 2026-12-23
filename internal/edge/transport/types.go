@@ -3,6 +3,7 @@ package transport
 import (
 	"time"
 
+	"github.com/ashrixlabs/magnetar/internal/edge/state"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -22,10 +23,12 @@ type InitReply struct {
 	AlreadyStored bool
 }
 
+
+
 type ConfigReply struct {
-	Revision   int64
-	ConfigJSON []byte
-	UpdatedAt  *timestamppb.Timestamp
+	Revision       int64
+	Sources        []state.Source
+	UpdatedAt      time.Time 
 }
 
 type HeartbeatReply struct {

@@ -155,7 +155,17 @@ func (s *fakeManagementServer) GetConfig(
 
 	return &pb.GetConfigResponse{
 		Revision:   12,
-		ConfigJson: []byte(`{"sources":[]}`),
+		Config:   &pb.Config{
+			Sources: []*pb.Source{
+				&pb.Source{
+					Id: "source-1",
+					RootPathLabel: "documents",
+					Enabled: true,
+					ScanIntervalSec: 60,
+					MaxFileBytes: 1024,
+				},
+			},
+		},
 		UpdatedAt:  timestamppb.Now(),
 	}, nil
 }
@@ -440,8 +450,8 @@ func TestGRPCClientGetConfiguration(t *testing.T) {
 		t.Fatalf("revision: got %d, want 12", reply.Revision)
 	}
 
-	if string(reply.ConfigJSON) != `{"sources":[]}` {
-		t.Fatalf("config: got %s", reply.ConfigJSON)
+	if string(reply.Sources[0].ID) != "source-1" {
+		t.Fatalf("config: got %s", reply.Sources[0].ID)
 	}
 
 	if ts.management.configRequest == nil {

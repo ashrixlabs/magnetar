@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -11,8 +12,9 @@ import (
 )
 
 type ConfigurationStore interface {
-	LoadConfigurationSnapshot(ctx context.Context) (state.AgentConfiguration, error)
+	ListSources(ctx context.Context) ([]state.Source, error)
 	ApplyConfiguration(ctx context.Context, cfg state.AgentConfiguration) error
+	GetMetadata(ctx context.Context, key string) (string, error)
 }
 
 type RuntimeConfig struct {
@@ -75,7 +77,7 @@ func (r *RuntimeConfig) CurrentSources(ctx context.Context) ([]state.Source, err
 }
 
 // Update persists the new configuration before publishing it to readers.
-func (r *RuntimeConfig) Update(ctx context.Context,cfg state.AgentConfiguration) error {
+func (r *RuntimeConfig) Update(ctx context.Context, cfg state.AgentConfiguration) error {
 	if ctx == nil {
 		return errors.New("context cannot be nil")
 	}
@@ -115,21 +117,41 @@ func (r *RuntimeConfig) Reload(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	cfg, err := r.store.LoadConfigurationSnapshot(ctx)
+	sources, err := r.store.ListSources(ctx)
 	if err != nil {
 		return fmt.Errorf("load configuration snapshot: %w", err)
 	}
 
+	var revisionInt64 int64
+
+	revision, err := r.store.GetMetadata(ctx, state.ConfigRevisionKey)
+	if err != nil {
+		if !errors.Is(err, state.ErrNotFound) {
+			return fmt.Errorf("load configuration snapshot: %w", err)
+		}
+		// No configuration yet: revisionInt64 stays 0.
+	} else if revision != "" {
+		revisionInt64, err = strconv.ParseInt(revision, 10, 64)
+		if err != nil {
+			return fmt.Errorf("load configuration snapshot: %w", err)
+		}
+	}
+
 	current := r.current.Load()
-	if current != nil && cfg.Revision < current.Revision {
+	if current != nil && revisionInt64 < current.Revision {
 		return fmt.Errorf(
 			"configuration revision regression: runtime=%d database=%d",
 			current.Revision,
-			cfg.Revision,
+			revisionInt64,
 		)
 	}
 
-	next := cloneConfiguration(cfg)
+	next := cloneConfiguration(
+		state.AgentConfiguration{
+			Sources:  sources,
+			Revision: revisionInt64,
+		},
+	)
 	r.current.Store(&next)
 
 	return nil

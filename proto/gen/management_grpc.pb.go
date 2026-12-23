@@ -29,7 +29,9 @@ const (
 //
 // Agent to the Server
 type ManagementServiceClient interface {
+	// Heartbeat
 	Heartbeat(ctx context.Context, in *HeartbeatRequest, opts ...grpc.CallOption) (*HeartbeatResponse, error)
+	// Config
 	GetConfig(ctx context.Context, in *GetConfigRequest, opts ...grpc.CallOption) (*GetConfigResponse, error)
 }
 
@@ -67,7 +69,9 @@ func (c *managementServiceClient) GetConfig(ctx context.Context, in *GetConfigRe
 //
 // Agent to the Server
 type ManagementServiceServer interface {
+	// Heartbeat
 	Heartbeat(context.Context, *HeartbeatRequest) (*HeartbeatResponse, error)
+	// Config
 	GetConfig(context.Context, *GetConfigRequest) (*GetConfigResponse, error)
 	mustEmbedUnimplementedManagementServiceServer()
 }

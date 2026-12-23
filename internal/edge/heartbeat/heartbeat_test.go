@@ -1,265 +1,686 @@
 package heartbeat
 
-// import (
-// 	"context"
-// 	"errors"
-// 	"testing"
-// 	"time"
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
 
-// 	"github.com/ashrixlabs/magnetar/internal/edge/transport"
-// )
+	"github.com/ashrixlabs/magnetar/internal/edge/state"
+	"github.com/ashrixlabs/magnetar/internal/edge/transport"
+)
 
-// type fakeManagementClient struct {
-// 	reply transport.HeartbeatReply
-// 	err   error
+type fakeManagementClient struct {
+	mu sync.Mutex
 
-// 	calls    int
-// 	revisions []int64
-// }
+	heartbeatReply transport.HeartbeatReply
+	heartbeatErr   error
+	heartbeatCalls int
+	heartbeatRev   int64
 
-// func (f *fakeManagementClient) Heartbeat(
-// 	_ context.Context,
-// 	revision int64,
-// ) (transport.HeartbeatReply, error) {
-// 	f.calls++
-// 	f.revisions = append(f.revisions, revision)
-// 	return f.reply, f.err
-// }
+	configReply state.AgentConfiguration
+	configErr   error
+	configCalls int
+	configRev   int64
+}
 
-// type fakeRevisionStore struct {
-// 	revision int64
-// 	err      error
-// }
+func (f *fakeManagementClient) Heartbeat(
+	_ context.Context,
+	revision int64,
+) (transport.HeartbeatReply, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 
-// func (f *fakeRevisionStore) GetConfigRevision(
-// 	context.Context,
-// ) (int64, error) {
-// 	return f.revision, f.err
-// }
+	f.heartbeatCalls++
+	f.heartbeatRev = revision
 
-// type fakeConfigSyncer struct {
-// 	applied bool
-// 	err     error
+	return f.heartbeatReply, f.heartbeatErr
+}
 
-// 	calls    int
-// 	revisions []int64
-// }
+func (f *fakeManagementClient) GetConfiguration(
+	_ context.Context,
+	revision int64,
+) (state.AgentConfiguration, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 
-// func (f *fakeConfigSyncer) Sync(
-// 	_ context.Context,
-// 	expectedRevision int64,
-// ) (bool, error) {
-// 	f.calls++
-// 	f.revisions = append(f.revisions, expectedRevision)
-// 	return f.applied, f.err
-// }
+	f.configCalls++
+	f.configRev = revision
 
-// type fakeRuntimeReloader struct {
-// 	calls int
-// 	err   error
-// }
+	return f.configReply, f.configErr
+}
 
-// func (f *fakeRuntimeReloader) Reload(context.Context) error {
-// 	f.calls++
-// 	return f.err
-// }
+type fakeRuntimeConfiguration struct {
+	mu sync.Mutex
 
-// func newTestHeartbeat(
-// 	client *fakeManagementClient,
-// 	store *fakeRevisionStore,
-// 	syncer *fakeConfigSyncer,
-// 	runtime *fakeRuntimeReloader,
-// ) *Heartbeat {
-// 	return &Heartbeat{
-// 		client:  client,
-// 		store:   store,
-// 		syncer:  syncer,
-// 		runtime: runtime,
-// 		cfg: Config{
-// 			Interval:       time.Second,
-// 			RPCTimeout:     time.Second,
-// 			InitialBackoff: time.Second,
-// 			MaxBackoff:     time.Minute,
-// 		},
-// 	}
-// }
+	current     state.AgentConfiguration
+	currentErr  error
+	updateErr   error
+	updateCalls int
+	updated     state.AgentConfiguration
+}
 
-// func TestSend_ConfigurationAlreadyCurrent(t *testing.T) {
-// 	client := &fakeManagementClient{
-// 		reply: transport.HeartbeatReply{
-// 			LatestConfigRevision: 5,
-// 		},
-// 	}
-// 	store := &fakeRevisionStore{revision: 5}
-// 	syncer := &fakeConfigSyncer{}
-// 	runtime := &fakeRuntimeReloader{}
+func (f *fakeRuntimeConfiguration) Current(
+	_ context.Context,
+) (state.AgentConfiguration, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 
-// 	h := newTestHeartbeat(client, store, syncer, runtime)
+	if f.currentErr != nil {
+		return state.AgentConfiguration{}, f.currentErr
+	}
 
-// 	if err := h.send(context.Background()); err != nil {
-// 		t.Fatalf("send returned error: %v", err)
-// 	}
+	return f.current, nil
+}
 
-// 	if client.calls != 1 {
-// 		t.Fatalf("expected 1 heartbeat call, got %d", client.calls)
-// 	}
+func (f *fakeRuntimeConfiguration) Update(
+	_ context.Context,
+	cfg state.AgentConfiguration,
+) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 
-// 	if syncer.calls != 0 {
-// 		t.Fatalf("expected no config sync, got %d", syncer.calls)
-// 	}
+	f.updateCalls++
+	f.updated = cfg
 
-// 	if runtime.calls != 1 {
-// 		t.Fatalf("expected runtime reload check, got %d", runtime.calls)
-// 	}
+	if f.updateErr != nil {
+		return f.updateErr
+	}
 
-// 	if client.revisions[0] != 5 {
-// 		t.Fatalf("expected heartbeat revision 5, got %d", client.revisions[0])
-// 	}
-// }
+	f.current = cfg
+	return nil
+}
 
-// func TestSend_SynchronizesNewConfiguration(t *testing.T) {
-// 	client := &fakeManagementClient{
-// 		reply: transport.HeartbeatReply{
-// 			LatestConfigRevision: 6,
-// 		},
-// 	}
-// 	store := &fakeRevisionStore{revision: 5}
-// 	syncer := &fakeConfigSyncer{applied: true}
-// 	runtime := &fakeRuntimeReloader{}
+func newTestHeartbeat(
+	t *testing.T,
+	client *fakeManagementClient,
+	runtime *fakeRuntimeConfiguration,
+) *Heartbeat {
+	t.Helper()
 
-// 	h := newTestHeartbeat(client, store, syncer, runtime)
+	h, err := New(
+		client,
+		runtime,
+		Config{
+			Interval:       time.Minute,
+			RPCTimeout:     time.Second,
+			InitialBackoff: time.Second,
+			MaxBackoff:     time.Minute,
+		},
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 
-// 	if err := h.send(context.Background()); err != nil {
-// 		t.Fatalf("send returned error: %v", err)
-// 	}
+	return h
+}
 
-// 	if syncer.calls != 1 {
-// 		t.Fatalf("expected 1 sync call, got %d", syncer.calls)
-// 	}
+func TestNew(t *testing.T) {
+	client := &fakeManagementClient{}
+	runtime := &fakeRuntimeConfiguration{}
 
-// 	if syncer.revisions[0] != 6 {
-// 		t.Fatalf("expected sync revision 6, got %d", syncer.revisions[0])
-// 	}
+	validConfig := Config{
+		Interval:       time.Minute,
+		RPCTimeout:     time.Second,
+		InitialBackoff: time.Second,
+		MaxBackoff:     time.Minute,
+	}
 
-// 	if runtime.calls != 1 {
-// 		t.Fatalf("expected 1 runtime reload, got %d", runtime.calls)
-// 	}
-// }
+	tests := []struct {
+		name    string
+		client  ManagementClient
+		runtime RuntimeConfiguration
+		cfg     Config
+		wantErr bool
+	}{
+		{
+			name:    "valid configuration",
+			client:  client,
+			runtime: runtime,
+			cfg:     validConfig,
+		},
+		{
+			name:    "nil client",
+			runtime: runtime,
+			cfg:     validConfig,
+			wantErr: true,
+		},
+		{
+			name:    "nil runtime",
+			client:  client,
+			cfg:     validConfig,
+			wantErr: true,
+		},
+		{
+			name:    "zero interval",
+			client:  client,
+			runtime: runtime,
+			cfg: Config{
+				RPCTimeout:     time.Second,
+				InitialBackoff: time.Second,
+				MaxBackoff:     time.Minute,
+			},
+			wantErr: true,
+		},
+		{
+			name:    "zero RPC timeout",
+			client:  client,
+			runtime: runtime,
+			cfg: Config{
+				Interval:       time.Minute,
+				InitialBackoff: time.Second,
+				MaxBackoff:     time.Minute,
+			},
+			wantErr: true,
+		},
+		{
+			name:    "zero initial backoff",
+			client:  client,
+			runtime: runtime,
+			cfg: Config{
+				Interval:   time.Minute,
+				RPCTimeout: time.Second,
+				MaxBackoff: time.Minute,
+			},
+			wantErr: true,
+		},
+		{
+			name:    "maximum backoff smaller than initial",
+			client:  client,
+			runtime: runtime,
+			cfg: Config{
+				Interval:       time.Minute,
+				RPCTimeout:     time.Second,
+				InitialBackoff: 10 * time.Second,
+				MaxBackoff:     time.Second,
+			},
+			wantErr: true,
+		},
+	}
 
-// func TestSend_SyncFailureDoesNotReload(t *testing.T) {
-// 	client := &fakeManagementClient{
-// 		reply: transport.HeartbeatReply{
-// 			LatestConfigRevision: 6,
-// 		},
-// 	}
-// 	store := &fakeRevisionStore{revision: 5}
-// 	syncer := &fakeConfigSyncer{
-// 		err: errors.New("server unavailable"),
-// 	}
-// 	runtime := &fakeRuntimeReloader{}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, err := New(tt.client, tt.runtime, tt.cfg, nil)
 
-// 	h := newTestHeartbeat(client, store, syncer, runtime)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("New() expected error, got nil")
+				}
+				return
+			}
 
-// 	err := h.send(context.Background())
-// 	if err == nil {
-// 		t.Fatal("expected sync error")
-// 	}
+			if err != nil {
+				t.Fatalf("New() unexpected error: %v", err)
+			}
 
-// 	if runtime.calls != 0 {
-// 		t.Fatalf("runtime must not reload after failed sync, got %d calls", runtime.calls)
-// 	}
-// }
+			if h == nil {
+				t.Fatal("New() returned nil heartbeat")
+			}
 
-// func TestSend_RuntimeReloadFailureIsReturned(t *testing.T) {
-// 	client := &fakeManagementClient{
-// 		reply: transport.HeartbeatReply{
-// 			LatestConfigRevision: 5,
-// 		},
-// 	}
-// 	store := &fakeRevisionStore{revision: 5}
-// 	syncer := &fakeConfigSyncer{}
-// 	runtime := &fakeRuntimeReloader{
-// 		err: errors.New("runtime reload failed"),
-// 	}
+			if h.logger == nil {
+				t.Fatal("New() did not initialize logger")
+			}
+		})
+	}
+}
 
-// 	h := newTestHeartbeat(client, store, syncer, runtime)
+func TestSend_NoNewConfiguration(t *testing.T) {
+	client := &fakeManagementClient{
+		heartbeatReply: transport.HeartbeatReply{
+			LatestConfigRevision: 5,
+		},
+	}
 
-// 	err := h.send(context.Background())
-// 	if err == nil {
-// 		t.Fatal("expected runtime reload error")
-// 	}
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
 
-// 	if runtime.calls != 1 {
-// 		t.Fatalf("expected 1 runtime reload, got %d", runtime.calls)
-// 	}
-// }
+	h := newTestHeartbeat(t, client, runtime)
 
-// func TestSend_HeartbeatFailureStopsCycle(t *testing.T) {
-// 	client := &fakeManagementClient{
-// 		err: errors.New("connection refused"),
-// 	}
-// 	store := &fakeRevisionStore{revision: 5}
-// 	syncer := &fakeConfigSyncer{}
-// 	runtime := &fakeRuntimeReloader{}
+	err := h.send(context.Background())
+	if err != nil {
+		t.Fatalf("send() error = %v", err)
+	}
 
-// 	h := newTestHeartbeat(client, store, syncer, runtime)
+	if client.heartbeatCalls != 1 {
+		t.Fatalf("heartbeat calls = %d, want 1", client.heartbeatCalls)
+	}
 
-// 	err := h.send(context.Background())
-// 	if err == nil {
-// 		t.Fatal("expected heartbeat error")
-// 	}
+	if client.heartbeatRev != 5 {
+		t.Fatalf("heartbeat revision = %d, want 5", client.heartbeatRev)
+	}
 
-// 	if syncer.calls != 0 {
-// 		t.Fatalf("sync should not run, got %d calls", syncer.calls)
-// 	}
+	if client.configCalls != 0 {
+		t.Fatalf("configuration calls = %d, want 0", client.configCalls)
+	}
 
-// 	if runtime.calls != 0 {
-// 		t.Fatalf("runtime reload should not run, got %d calls", runtime.calls)
-// 	}
-// }
+	if runtime.updateCalls != 0 {
+		t.Fatalf("runtime updates = %d, want 0", runtime.updateCalls)
+	}
+}
 
-// func TestSend_RejectsServerRevisionBehindLocal(t *testing.T) {
-// 	client := &fakeManagementClient{
-// 		reply: transport.HeartbeatReply{
-// 			LatestConfigRevision: 4,
-// 		},
-// 	}
-// 	store := &fakeRevisionStore{revision: 5}
-// 	syncer := &fakeConfigSyncer{}
-// 	runtime := &fakeRuntimeReloader{}
+func TestSend_AppliesNewConfiguration(t *testing.T) {
+	newConfig := state.AgentConfiguration{
+		Revision: 6,
+		Sources: []state.Source{
+			{
+				ID:           "source-1",
+				RootPath:     "/data",
+				ScanInterval: 300,
+				MaxFileSize:  1024 * 1024,
+				Enabled:      true,
+			},
+		},
+	}
 
-// 	h := newTestHeartbeat(client, store, syncer, runtime)
+	client := &fakeManagementClient{
+		heartbeatReply: transport.HeartbeatReply{
+			LatestConfigRevision: 6,
+		},
+		configReply: newConfig,
+	}
 
-// 	err := h.send(context.Background())
-// 	if err == nil {
-// 		t.Fatal("expected stale server revision error")
-// 	}
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
 
-// 	if syncer.calls != 0 {
-// 		t.Fatalf("sync should not run, got %d calls", syncer.calls)
-// 	}
+	h := newTestHeartbeat(t, client, runtime)
 
-// 	if runtime.calls != 0 {
-// 		t.Fatalf("runtime reload should not run, got %d calls", runtime.calls)
-// 	}
-// }
+	err := h.send(context.Background())
+	if err != nil {
+		t.Fatalf("send() error = %v", err)
+	}
 
-// func TestSend_StoreFailureStopsCycle(t *testing.T) {
-// 	client := &fakeManagementClient{}
-// 	store := &fakeRevisionStore{
-// 		err: errors.New("database unavailable"),
-// 	}
-// 	syncer := &fakeConfigSyncer{}
-// 	runtime := &fakeRuntimeReloader{}
+	if client.heartbeatRev != 5 {
+		t.Fatalf("heartbeat revision = %d, want 5", client.heartbeatRev)
+	}
 
-// 	h := newTestHeartbeat(client, store, syncer, runtime)
+	if client.configCalls != 1 {
+		t.Fatalf("configuration calls = %d, want 1", client.configCalls)
+	}
 
-// 	err := h.send(context.Background())
-// 	if err == nil {
-// 		t.Fatal("expected store error")
-// 	}
+	if client.configRev != 5 {
+		t.Fatalf("configuration request revision = %d, want 5", client.configRev)
+	}
 
-// 	if client.calls != 0 {
-// 		t.Fatalf("heartbeat should not run, got %d calls", client.calls)
-// 	}
-// }
+	if runtime.updateCalls != 1 {
+		t.Fatalf("runtime updates = %d, want 1", runtime.updateCalls)
+	}
+
+	if runtime.updated.Revision != 6 {
+		t.Fatalf("updated revision = %d, want 6", runtime.updated.Revision)
+	}
+
+	if runtime.current.Revision != 6 {
+		t.Fatalf("current revision = %d, want 6", runtime.current.Revision)
+	}
+
+	if len(runtime.current.Sources) != 1 {
+		t.Fatalf("source count = %d, want 1", len(runtime.current.Sources))
+	}
+}
+
+func TestSend_AcceptsNewerSnapshotThanHeartbeatReply(t *testing.T) {
+	client := &fakeManagementClient{
+		heartbeatReply: transport.HeartbeatReply{
+			LatestConfigRevision: 6,
+		},
+		configReply: state.AgentConfiguration{
+			Revision: 7,
+		},
+	}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	if err := h.send(context.Background()); err != nil {
+		t.Fatalf("send() error = %v", err)
+	}
+
+	if runtime.current.Revision != 7 {
+		t.Fatalf("current revision = %d, want 7", runtime.current.Revision)
+	}
+}
+
+func TestSend_EmptyConfiguration(t *testing.T) {
+	client := &fakeManagementClient{
+		heartbeatReply: transport.HeartbeatReply{
+			LatestConfigRevision: 6,
+		},
+		configReply: state.AgentConfiguration{
+			Revision: 6,
+			Sources:  nil,
+		},
+	}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	if err := h.send(context.Background()); err != nil {
+		t.Fatalf("send() error = %v", err)
+	}
+
+	if runtime.current.Revision != 6 {
+		t.Fatalf("current revision = %d, want 6", runtime.current.Revision)
+	}
+
+	if len(runtime.current.Sources) != 0 {
+		t.Fatalf("source count = %d, want 0", len(runtime.current.Sources))
+	}
+}
+
+
+func TestSend_RuntimeReadFailure(t *testing.T) {
+	client := &fakeManagementClient{}
+
+	runtime := &fakeRuntimeConfiguration{
+		currentErr: errors.New("database unavailable"),
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	err := h.send(context.Background())
+	if err == nil {
+		t.Fatal("send() expected error, got nil")
+	}
+
+	if client.heartbeatCalls != 0 {
+		t.Fatalf("heartbeat calls = %d, want 0", client.heartbeatCalls)
+	}
+}
+
+func TestSend_HeartbeatFailure(t *testing.T) {
+	client := &fakeManagementClient{
+		heartbeatErr: errors.New("connection refused"),
+	}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	err := h.send(context.Background())
+	if err == nil {
+		t.Fatal("send() expected error, got nil")
+	}
+
+	if client.configCalls != 0 {
+		t.Fatalf("configuration calls = %d, want 0", client.configCalls)
+	}
+}
+
+func TestSend_ConfigurationFetchFailure(t *testing.T) {
+	client := &fakeManagementClient{
+		heartbeatReply: transport.HeartbeatReply{
+			LatestConfigRevision: 6,
+		},
+		configErr: errors.New("configuration unavailable"),
+	}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	err := h.send(context.Background())
+	if err == nil {
+		t.Fatal("send() expected error, got nil")
+	}
+
+	if runtime.updateCalls != 0 {
+		t.Fatalf("runtime updates = %d, want 0", runtime.updateCalls)
+	}
+
+	if runtime.current.Revision != 5 {
+		t.Fatalf("current revision = %d, want 5", runtime.current.Revision)
+	}
+}
+
+func TestSend_RuntimeUpdateFailure(t *testing.T) {
+	client := &fakeManagementClient{
+		heartbeatReply: transport.HeartbeatReply{
+			LatestConfigRevision: 6,
+		},
+		configReply: state.AgentConfiguration{
+			Revision: 6,
+		},
+	}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+		updateErr: errors.New("failed to persist configuration"),
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	err := h.send(context.Background())
+	if err == nil {
+		t.Fatal("send() expected error, got nil")
+	}
+
+	if runtime.updateCalls != 1 {
+		t.Fatalf("runtime updates = %d, want 1", runtime.updateCalls)
+	}
+
+	if runtime.current.Revision != 5 {
+		t.Fatalf("current revision = %d, want 5", runtime.current.Revision)
+	}
+}
+
+func TestSend_RejectsNegativeLocalRevision(t *testing.T) {
+	client := &fakeManagementClient{}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: -1,
+		},
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	if err := h.send(context.Background()); err == nil {
+		t.Fatal("send() expected error, got nil")
+	}
+
+	if client.heartbeatCalls != 0 {
+		t.Fatalf("heartbeat calls = %d, want 0", client.heartbeatCalls)
+	}
+}
+
+func TestSend_RejectsNegativeServerRevision(t *testing.T) {
+	client := &fakeManagementClient{
+		heartbeatReply: transport.HeartbeatReply{
+			LatestConfigRevision: -1,
+		},
+	}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 0,
+		},
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	if err := h.send(context.Background()); err == nil {
+		t.Fatal("send() expected error, got nil")
+	}
+}
+
+func TestSend_RejectsServerRevisionBehindLocal(t *testing.T) {
+	client := &fakeManagementClient{
+		heartbeatReply: transport.HeartbeatReply{
+			LatestConfigRevision: 4,
+		},
+	}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	if err := h.send(context.Background()); err == nil {
+		t.Fatal("send() expected error, got nil")
+	}
+
+	if client.configCalls != 0 {
+		t.Fatalf("configuration calls = %d, want 0", client.configCalls)
+	}
+}
+
+func TestSend_RejectsConfigurationOlderThanServerRevision(t *testing.T) {
+	client := &fakeManagementClient{
+		heartbeatReply: transport.HeartbeatReply{
+			LatestConfigRevision: 7,
+		},
+		configReply: state.AgentConfiguration{
+			Revision: 6,
+		},
+	}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	if err := h.send(context.Background()); err == nil {
+		t.Fatal("send() expected error, got nil")
+	}
+
+	if runtime.updateCalls != 0 {
+		t.Fatalf("runtime updates = %d, want 0", runtime.updateCalls)
+	}
+}
+
+func TestSend_RejectsConfigurationNotNewerThanLocal(t *testing.T) {
+	client := &fakeManagementClient{
+		heartbeatReply: transport.HeartbeatReply{
+			LatestConfigRevision: 6,
+		},
+		configReply: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	if err := h.send(context.Background()); err == nil {
+		t.Fatal("send() expected error, got nil")
+	}
+
+	if runtime.updateCalls != 0 {
+		t.Fatalf("runtime updates = %d, want 0", runtime.updateCalls)
+	}
+}
+
+func TestRun_CancelledContext(t *testing.T) {
+	client := &fakeManagementClient{}
+
+	runtime := &fakeRuntimeConfiguration{
+		current: state.AgentConfiguration{
+			Revision: 5,
+		},
+	}
+
+	h := newTestHeartbeat(t, client, runtime)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := h.Run(ctx); err != nil {
+		t.Fatalf("Run() error = %v, want nil", err)
+	}
+
+	if client.heartbeatCalls != 0 {
+		t.Fatalf("heartbeat calls = %d, want 0", client.heartbeatCalls)
+	}
+}
+
+func TestNextBackoff(t *testing.T) {
+	tests := []struct {
+		name     string
+		current  time.Duration
+		maximum  time.Duration
+		expected time.Duration
+	}{
+		{
+			name:     "double",
+			current:  time.Second,
+			maximum:  time.Minute,
+			expected: 2 * time.Second,
+		},
+		{
+			name:     "cap at maximum",
+			current:  40 * time.Second,
+			maximum:  time.Minute,
+			expected: time.Minute,
+		},
+		{
+			name:     "already at maximum",
+			current:  time.Minute,
+			maximum:  time.Minute,
+			expected: time.Minute,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := nextBackoff(tt.current, tt.maximum)
+			if got != tt.expected {
+				t.Fatalf("nextBackoff() = %v, want %v", got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestWithJitter(t *testing.T) {
+	base := 10 * time.Second
+
+	got := withJitter(base)
+
+	minimum := time.Duration(float64(base) * 0.8)
+	maximum := time.Duration(float64(base) * 1.2)
+
+	if got < minimum || got > maximum {
+		t.Fatalf("withJitter() = %v, want between %v and %v",
+			got, minimum, maximum)
+	}
+}

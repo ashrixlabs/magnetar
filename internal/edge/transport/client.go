@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/ashrixlabs/magnetar/internal/edge/state"
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -219,12 +220,9 @@ func (c *GRPCClient) Heartbeat(ctx context.Context, appliedRevision int64) (Hear
 	}, nil
 }
 
-func (c *GRPCClient) GetConfiguration(
-	ctx context.Context,
-	knownRevision int64,
-) (ConfigReply, error) {
+func (c *GRPCClient) GetConfiguration(ctx context.Context, knownRevision int64) (state.AgentConfiguration, error) {
 	if knownRevision < 0 {
-		return ConfigReply{}, errors.New(
+		return state.AgentConfiguration{}, errors.New(
 			"known configuration revision cannot be negative",
 		)
 	}
@@ -236,19 +234,31 @@ func (c *GRPCClient) GetConfiguration(
 		},
 	)
 	if err != nil {
-		return ConfigReply{}, mapError(err)
+		return state.AgentConfiguration{}, mapError(err)
 	}
 
 	if res.GetRevision() < knownRevision {
-		return ConfigReply{}, errors.New(
+		return state.AgentConfiguration{}, errors.New(
 			"server returned an older configuration revision",
 		)
 	}
 
-	return ConfigReply{
-		Revision:   res.GetRevision(),
-		ConfigJSON: []byte(res.GetConfigJson()),
-		UpdatedAt:  res.GetUpdatedAt(),
+	sources := make([]state.Source, len(res.GetConfig().GetSources()))
+	for i, s := range res.GetConfig().GetSources() {
+		sources[i] = state.Source{
+			ID:             s.GetId(),
+			RootPath:       s.GetRootPathLabel(),
+			Enabled:        s.GetEnabled(),
+			ScanInterval:   int64(s.GetScanIntervalSec()),
+			ConfigRevision: res.GetRevision(),
+			UpdatedAt:      s.GetCreatedAt().AsTime().Unix(),
+			MaxFileSize:    int64(s.GetMaxFileBytes()),
+		}
+	}
+
+	return state.AgentConfiguration{
+		Revision:  res.GetRevision(),
+		Sources:   sources,
 	}, nil
 }
 

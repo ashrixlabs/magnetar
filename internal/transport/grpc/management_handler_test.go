@@ -2,7 +2,7 @@ package grpc
 
 import (
 	"context"
-	"encoding/json"
+	// "encoding/json"
 	"testing"
 	"time"
 
@@ -150,40 +150,36 @@ func TestManagementHandler_GetConfig(t *testing.T) {
 		t.Fatal("expected changed configuration")
 	}
 
-	// Parse the config to parseconfig and compare
-	var got agent.ParsedConfig
-	if err := json.Unmarshal([]byte(response.ConfigJson), &got); err != nil {
-		t.Fatal(err)
-	}
+	got := response.Config.Sources[0]
 
 	// compare source[0]
-	if got.Sources[0] != cfg.Sources[0] {
-		t.Fatalf("unexpected config: %+v, want %+v", got, cfg)
+	if got.Id != cfg.Sources[0].ID {
+		t.Fatalf("unexpected config: %+v, want %+v", got, cfg.Sources[0])
 	}
 
 	// compare root path label
-	if got.Sources[0].RootPathLabel != cfg.Sources[0].RootPathLabel {
-		t.Fatalf("unexpected root path label: %s, want %s", got.Sources[0].RootPathLabel, cfg.Sources[0].RootPathLabel)
+	if response.Config.Sources[0].RootPathLabel != cfg.Sources[0].RootPathLabel {
+		t.Fatalf("unexpected root path label: %s, want %s", response.Config.Sources[0].RootPathLabel, cfg.Sources[0].RootPathLabel)
 	}
 
 	// compare scan interval seconds
-	if got.Sources[0].ScanIntervalSec != cfg.Sources[0].ScanIntervalSec {
-		t.Fatalf("unexpected scan interval seconds: %d, want %d", got.Sources[0].ScanIntervalSec, cfg.Sources[0].ScanIntervalSec)
+	if response.Config.Sources[0].ScanIntervalSec != cfg.Sources[0].ScanIntervalSec {
+		t.Fatalf("unexpected scan interval seconds: %d, want %d", response.Config.Sources[0].ScanIntervalSec, cfg.Sources[0].ScanIntervalSec)
 	}
 
 	// compare enabled
-	if got.Sources[0].Enabled != cfg.Sources[0].Enabled {
-		t.Fatalf("unexpected enabled: %t, want %t", got.Sources[0].Enabled, cfg.Sources[0].Enabled)
+	if got.Enabled != cfg.Sources[0].Enabled {
+		t.Fatalf("unexpected enabled: %t, want %t", got.Enabled, cfg.Sources[0].Enabled)
 	}
 
 	// compare max file bytes
-	if got.Sources[0].MaxFileBytes != cfg.Sources[0].MaxFileBytes {
-		t.Fatalf("unexpected max file bytes: %d, want %d", got.Sources[0].MaxFileBytes, cfg.Sources[0].MaxFileBytes)
+	if got.MaxFileBytes != cfg.Sources[0].MaxFileBytes {
+		t.Fatalf("unexpected max file bytes: %d, want %d", got.MaxFileBytes, cfg.Sources[0].MaxFileBytes)
 	}
 
 	// compare name
-	if got.Sources[0].Name != cfg.Sources[0].Name {
-		t.Fatalf("unexpected name: %s, want %s", got.Sources[0].Name, cfg.Sources[0].Name)
+	if got.Name != cfg.Sources[0].Name {
+		t.Fatalf("unexpected name: %s, want %s", got.Name, cfg.Sources[0].Name)
 	}
 
 	if service.configAgentID != "agent-123" {
@@ -222,7 +218,9 @@ func TestManagementHandler_GetConfigNotModified(t *testing.T) {
 		t.Fatal("expected unchanged response")
 	}
 
-	if len(response.ConfigJson) != 0 {
+	sources := response.Config.GetSources()
+
+	if len(sources) != 0 {
 		t.Fatal("expected empty config payload")
 	}
 }

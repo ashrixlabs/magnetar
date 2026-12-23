@@ -1,5 +1,5 @@
 server_address: "127.0.0.1:9090"
-authorization_token: "ififi"
+authorization_token: "mgt_uJafSrJPSSG88T97nhYalS6W6Oi5J7HA_u1AOcSX3Os"
 
 # Optional: defaults to agent.db alongside the executable.
 state_db: ""
@@ -8,7 +8,7 @@ state_db: ""
 upload_workers: 4
 chunk_bytes: 1048576
 rpc_timeout: "30s"
-heartbeat_interval: "30s"
+heartbeat_interval: "10s"
 server_plaintext: true
 
 # agents:
