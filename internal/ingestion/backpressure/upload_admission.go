@@ -9,7 +9,7 @@ import (
 
 type UploadAdmissionConfig struct {
 	MaxConcurrentUploads  int
-	MaxConcurrentPerAgent int
+	MaxConcurrentPerEdge  int
 	MaxConcurrentStaging  int
 	OperationTimeout      time.Duration
 }
@@ -25,7 +25,7 @@ type UploadAdmission struct {
 }
 
 func NewUploadAdmission(cfg UploadAdmissionConfig, metrics *UploadMetrics) (*UploadAdmission, error) {
-	if cfg.MaxConcurrentUploads <= 0 || cfg.MaxConcurrentPerAgent <= 0 ||
+	if cfg.MaxConcurrentUploads <= 0 || cfg.MaxConcurrentPerEdge <= 0 ||
 		cfg.MaxConcurrentStaging <= 0 || cfg.OperationTimeout <= 0 {
 		return nil, ErrInvalidAdmissionConfig
 	}
@@ -36,7 +36,7 @@ func NewUploadAdmission(cfg UploadAdmissionConfig, metrics *UploadMetrics) (*Upl
 
 	return &UploadAdmission{
 		global:   newSemaphore(cfg.MaxConcurrentUploads),
-		agents:   newKeyedLimiter(cfg.MaxConcurrentPerAgent),
+		agents:   newKeyedLimiter(cfg.MaxConcurrentPerEdge),
 		sessions: newKeyedLimiter(1),
 		staging:  newSemaphore(cfg.MaxConcurrentStaging),
 		timeout:  cfg.OperationTimeout,
@@ -50,7 +50,7 @@ func (a *UploadAdmission) AcquireUpload(
 	agentID string,
 	sessionID string,
 ) (func(), error) {
-	releaseGlobal, err := a.global.Acquire()
+	releaseGlobal, err := a.global.Acquire()	
 	if err != nil {
 		a.metrics.reject("global")
 		return nil, err

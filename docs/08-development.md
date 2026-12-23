@@ -14,7 +14,7 @@ in the durable boundaries between the database, staging filesystem, and
 S3-compatible object storage.
 
 The downstream outbox and the complete management API and UI remain to be
-finished. The edge agent has not been implemented yet.
+finished. The Edge has not been implemented yet.
 
 ## Status legend
 
@@ -31,7 +31,7 @@ finished. The edge agent has not been implemented yet.
 | Phase | Track | Status | Scope and exit criteria |
 | --- | --- | --- | --- |
 | 1 | Core server foundation | Complete | Go server structure, configuration loading and validation, structured startup, SQLite/PostgreSQL database selection, S3-compatible storage initialization, and server lifecycle. |
-| 2 | Agent identity and credentials | Complete | Agent creation, credential generation and hashing, credential rotation, authenticated principals, credential expiry, and agent status handling. |
+| 2 | Edge identity and credentials | Complete | Edge creation, credential generation and hashing, credential rotation, authenticated principals, credential expiry, and Edge status handling. |
 | 3 | Upload protocol | Complete | Upload start, resumable chunk transfer, durable offsets, exact retry handling, upload finalization, SHA-256 verification, and upload commit orchestration. |
 | 4 | Staging and promotion | Complete | Filesystem staging, staging quota admission, concurrent staging limits, staged upload promotion, S3 multipart upload support, and promotion queues/workers. |
 | 5 | Background recovery | Complete | Startup staging recovery, reconciliation with object storage, orphan handling, cleanup scheduling, and bounded cleanup behavior. |
@@ -39,11 +39,11 @@ finished. The edge agent has not been implemented yet.
 | 7 | Server integration testing | Complete | Test the complete upload lifecycle across gRPC, repositories, staging storage, and S3-compatible storage. This is the current primary testing track. |
 | 8 | Failure-model testing | Complete | Inject and verify failures across every durable boundary, then document the resulting state and recovery behavior. |
 | 9 | Process restart testing | Hardening | Start the server as a separate process, interrupt it at controlled points, restart it with the same database and staging directory, and verify recovery. |
-| 10 | Management API | Complete | Complete the externally usable management surface for agents, sources, uploads, versions, operations, credentials, and system status. |
-| 11 | Edge agent | Next | Implement source configuration, filesystem scanning, path safety, agent credential use, source change detection, resumable outbound uploads, retries, local state, and shutdown recovery. |
+| 10 | Management API | Complete | Complete the externally usable management surface for Edges, sources, uploads, versions, operations, credentials, and system status. |
+| 11 | Edge | Next | Implement source configuration, filesystem scanning, path safety, Edge credential use, source change detection, resumable outbound uploads, retries, local state, and shutdown recovery. |
 | 12 | Downstream outbox | Next | Persist downstream delivery events transactionally, publish or dispatch events reliably, track delivery attempts, and retry failed deliveries without duplicates. |
-| 13 | Management UI | Next | Build the operator interface for viewing agents and sources, managing credentials and configuration, monitoring ingestion, inspecting versions, and resolving failures. |
-| 14 | End-to-end agent/server testing | Planned | Run real agent and server processes through scan, transfer, promotion, restart, and failure scenarios. |
+| 13 | Management UI | Next | Build the operator interface for viewing Edges and sources, managing credentials and configuration, monitoring ingestion, inspecting versions, and resolving failures. |
+| 14 | End-to-end Edge/server testing | Planned | Run real Edge and server processes through scan, transfer, promotion, restart, and failure scenarios. |
 | 15 | Operational readiness | Planned | Document deployment, backup and restore, monitoring, security, upgrades, resource sizing, troubleshooting, and release procedures. |
 
 ## Current testing track
@@ -144,7 +144,7 @@ Add restart tests that run the server separately, then:
 ## Failure-model priorities
 
 The following failure boundaries require documented and tested behavior before
-the edge agent is considered complete:
+the Edge is considered complete:
 
 - The staging write must remain authoritative for accepted bytes.
 - The acknowledged database offset must never advance before staging data is
@@ -183,7 +183,7 @@ defined.
 
 The management API should cover:
 
-- agent creation, status, credential rotation, and expiry;
+- Edge creation, status, credential rotation, and expiry;
 - source registration and configuration;
 - upload and version visibility;
 - object and reconciliation status;
@@ -192,14 +192,14 @@ The management API should cover:
 - audit and operational event history.
 
 The management UI should be a thin presentation layer over this API. It should
-include, in later phases, agent and source dashboards, ingestion monitoring,
+include, in later phases, Edge and source dashboards, ingestion monitoring,
 version inspection, credential operations, and failure/recovery workflows.
 
-## Edge agent track
+## Edge track
 
-The agent is planned after the server's recovery behavior is well tested.
+The Edge is planned after the server's recovery behavior is well tested.
 
-The agent implementation should proceed in this order:
+The Edge implementation should proceed in this order:
 
 1. Bootstrap and credential loading.
 2. Server connection and authenticated transport.
@@ -214,7 +214,7 @@ The agent implementation should proceed in this order:
 
 ## Release criteria
 
-Before Magnetar is declared ready for an integrated agent/server deployment,
+Before Magnetar is declared ready for an integrated Edge/server deployment,
 the following criteria should be met:
 
 - Unit, repository, filesystem, object-storage, and process restart tests pass.
@@ -226,7 +226,7 @@ the following criteria should be met:
 - The outbox provides durable downstream delivery.
 - The management API has authorization and operator lifecycle coverage.
 - The management UI exposes the implemented operator workflows.
-- The agent has passed end-to-end and failure-recovery tests.
+- The Edge has passed end-to-end and failure-recovery tests.
 - Deployment and recovery procedures have been validated.
 
 ## Development environment
@@ -238,7 +238,7 @@ may include:
 - PostgreSQL;
 - a temporary filesystem staging directory;
 - MinIO or another S3-compatible service;
-- separate agent and server processes for end-to-end testing.
+- separate Edge and server processes for end-to-end testing.
 
 The general commands are:
 

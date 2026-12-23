@@ -205,9 +205,9 @@ func (h *Harness) assertCommittedFor(t *testing.T, ctx context.Context, sourceID
 	}
 }
 
-func setLimits(h *Harness, uploads, perAgent, staging int) {
+func setLimits(h *Harness, uploads, perEdge, staging int) {
 	h.Cfg.Ingestion.MaxConcurrentUploads = uploads
-	h.Cfg.Ingestion.MaxConcurrentPerAgent = perAgent
+	h.Cfg.Ingestion.MaxConcurrentPerEdge = perEdge
 	h.Cfg.Ingestion.MaxConcurrentStaging = staging
 	h.Cfg.Ingestion.OperationTimeout = config.Duration(30 * time.Second)
 }

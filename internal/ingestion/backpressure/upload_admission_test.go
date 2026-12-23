@@ -12,7 +12,7 @@ func newTestAdmission(t *testing.T) *UploadAdmission {
 
 	a, err := NewUploadAdmission(UploadAdmissionConfig{
 		MaxConcurrentUploads:  2,
-		MaxConcurrentPerAgent: 1,
+		MaxConcurrentPerEdge:  1,
 		MaxConcurrentStaging:  1,
 		OperationTimeout:      30 * time.Second,
 	}, nil)

@@ -2,8 +2,8 @@
 
 This guide describes the currently implemented server workflow.
 
-The edge agent, agent source scanner, and management UI are not implemented
-yet. The server CLI can currently start the server and create or rotate agent
+The Edge, Edge source scanner, and management UI are not implemented
+yet. The server CLI can currently start the server and create or rotate Edge
 credentials.
 
 ## What you need
@@ -52,7 +52,7 @@ Create the server staging directory on a filesystem with enough free space for
 concurrent and incomplete uploads.
 
 Restrict access to the service account. Do not place the staging directory
-inside an agent-controlled source tree.
+inside an Edge-controlled source tree.
 
 Staging capacity is operationally important: incomplete uploads consume disk
 until they are completed or expired and cleaned up.
@@ -98,9 +98,9 @@ and `GET /metrics`, plus the authenticated management API under `/api`.
 See [Configuration](07-configuration.md#http-admin-credentials) for credential
 details.
 
-### 6. Create an agent identity
+### 6. Create an Edge identity
 
-Use the server CLI to issue an agent credential:
+Use the server CLI to issue an Edge credential:
 
 ```bash
 ./magnetar-server create-agent \
@@ -108,7 +108,7 @@ Use the server CLI to issue an agent credential:
   --name "test-agent"
 ```
 
-The command prints the agent ID and a plaintext credential once. Copy and
+The command prints the Edge ID and a plaintext credential once. Copy and
 store the credential securely.
 
 Treat the credential as a secret. Do not put it in shell history, logs,
@@ -118,7 +118,7 @@ The server stores a credential verifier instead of the plaintext credential.
 
 ### 7. Rotate a credential
 
-To replace an existing active agent credential:
+To replace an existing active Edge credential:
 
 ```bash
 ./magnetar-server rotate-agent \
@@ -126,16 +126,16 @@ To replace an existing active agent credential:
   --id "<agent-id>"
 ```
 
-The old credential becomes invalid. The agent implementation that would consume
+The old credential becomes invalid. The Edge implementation that would consume
 the credential is not yet present.
 
-## Agent and UI status
+## Edge and UI status
 
 The following workflows are not available in the current implementation:
 
-- Edge-agent source configuration and scanning.
-- Outbound agent credential use.
-- File discovery and resumable chunk transfer from a running agent.
+- Edge source configuration and scanning.
+- Outbound Edge credential use.
+- File discovery and resumable chunk transfer from a running Edge.
 - Downstream outbox delivery.
 
 The HTTP management API is implemented, but its web management UI may not
@@ -165,12 +165,12 @@ Before production use, document and validate:
 - Staging filesystem capacity and monitoring.
 - Object-storage durability, permissions, and lifecycle policies.
 - Credential protection and rotation procedure.
-- TLS certificate renewal, after agent transport TLS is implemented.
+- TLS certificate renewal, after Edge transport TLS is implemented.
 - Log retention and monitoring.
 - Shutdown and restart procedures.
 - Recovery and reconciliation procedures.
 - The single-active-server-process constraint.
 
 The server workflow above reflects the current CLI and configuration schema.
-Update this guide when the agent, HTTP management service, outbox, TLS, or
+Update this guide when the Edge, HTTP management service, outbox, TLS, or
 deployment procedures gain implementation support.

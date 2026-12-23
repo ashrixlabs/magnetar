@@ -4,7 +4,7 @@ AIR = air
 
 
 # ----- Development run using Air -------
-.PHONY: run-server run-agent run-test
+.PHONY: run-server run-edge run-test
 
 run-server:
 	$(AIR) -c .air.server.toml
@@ -15,8 +15,8 @@ run-test:
 run-race-test:
 	go test -race ./...
 
-run-agent:
-	$(AIR) -c .air.agent.toml
+run-edge:
+	$(AIR) -c .air.edge.toml
 
 # --- Generate Proto files ----------
 .PHONY: proto

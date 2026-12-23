@@ -6,12 +6,9 @@
 
 **Magnetar is a Go-based file ingestion platform for collecting files from distributed environments and storing verified, versioned content centrally.**
 
-It is designed around centrally managed, outbound-only edge agents that discover files in configured sources and transfer their content to a central server.
+It is designed around centrally managed, outbound-only Edges that discover files in configured sources and transfer their content to a central server.
 The central server validates uploads, verifies content integrity, stores content in S3-compatible object storage, and records committed file versions in a database.
 
-A finite, one-shot upload agent is available for local and controlled test
-runs. The continuously scanning, centrally managed edge agent and downstream
-outbox are still under development.
 
 It is designed for organizations that need to work with data stored behind firewalls, private networks, and isolated infrastructure without exposing inbound services to those environments.
 
@@ -21,7 +18,7 @@ Collecting files from remote environments is often complicated by unreliable net
 
 Magnetar is designed around a small set of principles:
 
--   **Outbound-only agents:** edge agents initiate communication with the central server.
+-   **Outbound-only Edges:** Edges initiate communication with the central server.
 -   **Resumable transfer:** uploads use durable chunk offsets so interrupted transfers can resume.
 -   **Content integrity:** complete files are verified using SHA-256 before promotion.
 -   **Versioned ingestion:** the system records logical file versions independently of physical content deduplication.
@@ -31,10 +28,10 @@ Magnetar is designed around a small set of principles:
 
 ## Target end-to-end flow
 
-The intended agent-to-server flow is:
+The intended Edge-to-server flow is:
 
-1.  An agent scans a configured source and observes files.
-2.  The agent initializes an upload with the server.
+1.  An Edge scans a configured source and observes files.
+2.  The Edge initializes an upload with the server.
 3.  The file is transferred in chunks.
 4.  The server durably records accepted bytes and acknowledges the durable offset.
 5.  The server verifies the complete file's size and SHA-256 digest.
@@ -46,8 +43,8 @@ The intended agent-to-server flow is:
 ![Architecture](docs/assets/arch.jpg)
 ![Architecture2](docs/assets/arch2.jpg)
 
--   **Central server:** authenticates agent identities, coordinates uploads, records versions, and runs background ingestion workers.
--   **Edge agent:** the simplified command uploads a finite directory of files over outbound gRPC; continuous scanning and managed configuration are not implemented.
+-   **Central server:** authenticates Edge identities, coordinates uploads, records versions, and runs background ingestion workers.
+-   **Edge:** the simplified command uploads a finite directory of files over outbound gRPC; continuous scanning and managed configuration are not implemented.
 -   **Metadata database:** stores identities configuration revisions, upload sessions, content-object metadata, and ingested versions. SQLite and PostgreSQL backends are supported.
 -   **Staging storage:** temporary server-side filesystem storage used during resumable uploads and verification.
 -   **Object storage:** S3-compatible storage for committed content.
@@ -84,39 +81,6 @@ go build -o magnetar-server ./cmd/magnetar-server
 Before starting, provide working SQLite/PostgreSQL and S3-compatible storage
 settings in [configs/magnetar.yaml](configs/magnetar.yaml).
 
-### One-shot upload agent
-
-The simplified uploader is useful for exercising the ingestion protocol
-against a server you control. It generates a finite set of payloads, then
-uploads regular files from the configured source directory.
-
-1. Copy `cmd/magnetar-agent/agent.example.yaml` to
-   `cmd/magnetar-agent/agent.yaml` and set each configured agent's registered
-   `source_id`.
-2. Set each `authorization_env` variable to the full Authorization value, for
-   example `Bearer <issued-credential>`.
-3. Generate payloads and run the uploader:
-
-```bash
-sh cmd/magnetar-agent/payloads/generate.sh -config ./agent.yaml
-go run ./cmd/magnetar-agent -config ./cmd/magnetar-agent/agent.yaml
-```
-
-The agent list configures the number of logical agents; each entry must use its
-own Authorization value and source. `workers_per_agent` controls concurrent uploads.
-The client enforces finite file, payload-size, and concurrency limits. Cleartext
-gRPC is restricted to loopback addresses; use TLS for any non-loopback server.
-The local SQLite database records observation generations, state transitions,
-server offsets, and per-attempt/per-chunk timings. A
-`FINALIZE_ACKNOWLEDGED` state means server-side verification accepted the
-upload; object promotion/commit may still be pending. Each configured agent
-sends a heartbeat before uploads and periodically while uploads are running;
-the heartbeat includes local upload health and the locally cached config
-revision. New server JSON config snapshots are validated and cached in SQLite.
-Since the server currently accepts a generic JSON object without defining
-uploader settings, the snapshot is not used to override local YAML settings.
-
-
 ## Documentation
 
 This project includes a simplified architecture guide designed for general understanding:
@@ -124,7 +88,7 @@ This project includes a simplified architecture guide designed for general under
 - [Index](docs/00-index.md) — Index, Content
 - [Overview](docs/01-overview.md) — Product purpose, design goals, and scope
 - [Architecture](docs/02-architecture.md) — System components and trust
-- [Core concepts](docs/03-core-concepts.md) — Agents, sources, observations, sessions and versions.
+- [Core concepts](docs/03-core-concepts.md) — Edges, sources, observations, sessions and versions.
 - [Ingestion lifecycle](docs/04-ingestion-lifecycle.md) — End-to-end file ingestion
 - [Reliability and recovery](docs/05-reliability-and-recovery.md) — Durability, retries, and recovery
 - [Getting started](docs/06-getting-started.md) — First local server workflow
@@ -140,13 +104,13 @@ Magnetar is under active development. The central server's major ingestion
 features are implemented and are being hardened through integration and
 failure-model testing.
 
-- **Implemented:** server foundation, agent credentials and identity, resumable
+- **Implemented:** server foundation, Edge credentials and identity, resumable
   upload protocol, staging, promotion, cleanup, reconciliation, and the
   SQLite/PostgreSQL repositories.
-- **In progress:** integration tests, failure-model tests, process restart
+- **Implemented:**  Management API, integration tests, failure-model tests, process restart
   tests, and server hardening.
-- **In progress:** full continuous edge-agent scanning, managed agent
-  configuration, downstream outbox, and complete management API/UI.
+- **In progress:** full continuous Edge scanning, managed Edge
+  configuration, downstream outbox, and complete management UI.
 
 Interfaces, configuration, and operational procedures may change between
 pre-v1 versions.

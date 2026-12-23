@@ -28,8 +28,8 @@ func main() {
 func run() error {
 	configPath := flag.String(
 		"config",
-		"agent.yaml",
-		"path to agent configuration",
+		"configs/edge.yaml",
+		"path to edge configuration",
 	)
 	flag.Parse()
 

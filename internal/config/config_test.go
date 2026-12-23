@@ -35,7 +35,7 @@ func TestDefaultConfig(t *testing.T) {
 
 
 	if cfg.Ingestion.MaxConcurrentUploads != 10 ||
-		cfg.Ingestion.MaxConcurrentPerAgent != 10 ||
+		cfg.Ingestion.MaxConcurrentPerEdge != 10 ||
 		cfg.Ingestion.MaxConcurrentStaging != 10 {
 		t.Error("unexpected upload concurrency defaults")
 	}
@@ -197,11 +197,11 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: "max_concurrent_uploads",
 		},
 		{
-			name: "invalid per-agent concurrency",
+			name: "invalid per-edge concurrency",
 			modify: func(c *Config) {
-				c.Ingestion.MaxConcurrentPerAgent = 0
+				c.Ingestion.MaxConcurrentPerEdge = 0
 			},
-			wantErr: "max_concurrent_per_agent",
+			wantErr: "max_concurrent_per_edge",
 		},
 		{
 			name: "invalid staging concurrency",
@@ -356,7 +356,7 @@ ingestion:
 	}
 
 	if cfg.Ingestion.MaxConcurrentUploads != 12 ||
-		cfg.Ingestion.MaxConcurrentPerAgent != 6 ||
+		cfg.Ingestion.MaxConcurrentPerEdge != 6 ||
 		cfg.Ingestion.MaxConcurrentStaging != 3 {
 		t.Error("ingestion concurrency values were not parsed correctly")
 	}

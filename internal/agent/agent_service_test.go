@@ -86,7 +86,7 @@ func TestCredentialIssuer_Create(t *testing.T) {
 			issuer := agent.NewAgentService(
 				decorated.Repositories().Agents, 
 				decorated.Repositories().AgentConfigs, 
-				config.DefaultConfig().Agent.CredentialTTL.Value(),
+				config.DefaultConfig().Edge.CredentialTTL.Value(),
 			)
 
 			result, err := issuer.Create(context.Background(), tt.agentName)
@@ -192,7 +192,7 @@ func TestRotateReplacesCredential(t *testing.T) {
 	issuer := agent.NewAgentService(
 		db.Repositories().Agents, 
 		db.Repositories().AgentConfigs, 
-		config.DefaultConfig().Agent.CredentialTTL.Value(),
+		config.DefaultConfig().Edge.CredentialTTL.Value(),
 	)
 
 	newCredential, err := issuer.Rotate(t.Context(), created.ID)

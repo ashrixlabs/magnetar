@@ -29,7 +29,7 @@ staging:
 
 ingestion:
   max_concurrent_uploads: 10
-  max_concurrent_per_agent: 10
+  max_concurrent_per_edge: 10
   max_concurrent_staging: 10
   operation_timeout: "10s"
   upload_session_ttl: "10s"
@@ -43,7 +43,7 @@ ingestion:
   promotion_scan_interval: "5s"
   promotion_retry_interval: "250ms"
 
-agent:
+edge:
   credential_ttl: 2160h
 
 background:

@@ -192,7 +192,7 @@ func NewServerWithDependencies(
 	ingestionBackpressure, err := backpressure.NewUploadAdmission(
 		backpressure.UploadAdmissionConfig{
 			MaxConcurrentUploads:  cfg.Ingestion.MaxConcurrentUploads,
-			MaxConcurrentPerAgent: cfg.Ingestion.MaxConcurrentPerAgent,
+			MaxConcurrentPerEdge:  cfg.Ingestion.MaxConcurrentPerEdge,
 			MaxConcurrentStaging:  cfg.Ingestion.MaxConcurrentStaging,
 			OperationTimeout:      cfg.Ingestion.OperationTimeout.Value(),
 		}, nil,
@@ -281,7 +281,7 @@ func NewServerWithDependencies(
 	agentService := agent.NewAgentService(
 		repositories.Agents,
 		repositories.AgentConfigs,
-		time.Duration(cfg.Agent.CredentialTTL),
+		time.Duration(cfg.Edge.CredentialTTL),
 	)
 	// source service init
 	sourceService := agent.NewSourceService(repositories.Sources, repositories.Agents)

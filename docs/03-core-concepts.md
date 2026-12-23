@@ -2,34 +2,25 @@
 
 This document defines the domain vocabulary used by Magnetar.
 
-## Agent
+## Edge
 
-An **agent** is a Magnetar process running in an environment that contains files to collect. It initiates outbound connections to the central server and is authenticated using an issued credential.
+**Magnetar Edge** (an **Edge**) is the Magnetar process running in an environment that contains files to collect. It initiates outbound connections to the central server and is authenticated using an issued credential.
 
-The server derives the agent identity from the authenticated request
-context. A client-supplied agent identifier is not be treated as proof of identity, but identity is gotten from the issued credential in the request header.
+The server derives the Edge identity from the authenticated request context. A client-supplied Edge identifier is not be treated as proof of identity, but identity is gotten from the issued credential in the request header.
 
-Agent metadata includes lifecycle/status information and configuration
-revision state. Credential rotation and expiration are server-managed
-operations.
+Edge metadata includes lifecycle/status information and configuration revision state. Credential rotation and expiration are server-managed operations.
 
 ## Source
 
-A **source** is a configured collection boundary associated with an
-agent. It identifies the filesystem location and collection policy that
-the agent should scan.
+A **source** is a configured collection boundary associated with an Edge. It identifies the filesystem location and collection policy that the Edge should scan.
 
-A source belongs to an agent. The server must verify source ownership
-against the authenticated agent before accepting operations for that
-source.
+A source belongs to an Edge. The server must verify source ownership against the authenticated Edge before accepting operations for that source.
 
-Source configuration includes a scan interval and a maximum file size
-limit in the current design.
+Source configuration includes a scan interval and a maximum file size limit in the current design.
 
 ## Relative path
 
-A file within a source is identified by a relative path, not by an
-arbitrary client-provided absolute path.
+A file within a source is identified by a relative path, not by an arbitrary client-provided absolute path.
 
 The logical file identity is:
 
@@ -37,47 +28,37 @@ The logical file identity is:
 (source_id, relative_path)
 ```
 
-Paths is validated so that traversal or path escape cannot cause the agent to read outside the configured source boundary.
+Paths is validated so that traversal or path escape cannot cause the Edge to read outside the configured source boundary.
 
 Symlinks are rejected by the current filesystem safety design. Non-UTF-8 paths are skipped with a warning rather than silently transformed.
 
 ## Observation and generation
 
-An **observation** is the agent's report of a file at a particular
-logical path, including metadata needed to identify the observed
-content.
+An **observation** is the Edge's report of a file at a particular logical path, including metadata needed to identify the observed content.
 
-An observation generation is a monotonically increasing value for
-successive observations of the same logical file. The generation helps
-the server distinguish a newer observation from an older or delayed
-request.
+An observation generation is a monotonically increasing value for successive observations of the same logical file. The generation helps the server distinguish a newer observation from an older or delayed request.
 
-Generation gaps are allowed. A generation must not move backwards. A
-stale generation must not replace a newer accepted observation.
+Generation gaps are allowed. A generation must not move backwards. A stale generation must not replace a newer accepted observation.
 
 The generation identifies an observation, not the content itself.
 
 
 ## Content identity
 
-Content identity is independent of path and generation. Magnetar
-identifies content using:
+Content identity is independent of path and generation. Magnetar identifies content using:
 
 ``` text
 (SHA-256, size)
 ```
 
-Two different paths or logical versions can refer to the same content
-object. This allows physical content deduplication without discarding
-logical version history.
+Two different paths or logical versions can refer to the same content object. This allows physical content deduplication without discarding logical version history.
 
 
 ## Upload session
 
-An **upload session** represents the server-side state of transferring
-one observed file.
+An **upload session** represents the server-side state of transferring one observed file.
 
-The server owns the session state and durable offset. The agent may keep local recovery state, but it must resume according to the server's authoritative response.
+The server owns the session state and durable offset. The Edge may keep local recovery state, but it must resume according to the server's authoritative response.
 
 The server-generated staging key is associated with the session.
 
@@ -95,12 +76,9 @@ resurrected.
 
 ## Durable offset
 
-The **durable offset** is the number of bytes the server has safely
-persisted for an upload session.
+The **durable offset** is the number of bytes the server has safely persisted for an upload session.
 
-The database offset is authoritative. The server advances it only after
-writing and synchronizing the staging file. An acknowledgement must not
-claim bytes beyond that durable offset.
+The database offset is authoritative. The server advances it only after writing and synchronizing the staging file. An acknowledgement must not claim bytes beyond that durable offset.
 
 The offset is bounded:
 
@@ -110,19 +88,13 @@ The offset is bounded:
 
 ## Staging object
 
-A **staging object** is the temporary filesystem file containing
-uploaded bytes before commit. It is associated with a session and is
-not the final content object.
+A **staging object** is the temporary filesystem file containing uploaded bytes before commit. It is associated with a session and is not the final content object.
 
-Staging data beyond the committed durable offset is not trusted after
-recovery.
+Staging data beyond the committed durable offset is not trusted after recovery.
 
 ## Content object
 
-A **content object** is the immutable stored representation of file
-bytes in object storage. Its identity is derived from content hash and
-size. Its object key is generated by the server using a deterministic
-content-addressed layout.
+A **content object** is the immutable stored representation of file bytes in object storage. Its identity is derived from content hash and size. Its object key is generated by the server using a deterministic content-addressed layout.
 
 A content object can be referenced by multiple logical versions.
 
@@ -136,16 +108,14 @@ Deduplication must not erase the fact that a new observation/version was ingeste
 
 ## Configuration revision
 
-Agent configuration is revisioned. The server publishes configuration
-snapshots, while the agent reports the revision it has applied.
+Edge configuration is revisioned. The server publishes configuration snapshots, while the Edge reports the revision it has applied.
 
-The agent's applied revision is distinct from the newest desired/published revision. Publishing a new revision must not falsely
-mark it as already applied.
+The Edge's applied revision is distinct from the newest desired/published revision. Publishing a new revision must not falsely mark it as already applied.
 
 ## Relationship summary
 
 ``` text
-Agent
+Edge
   └── Source
        └── Logical file: (source_id, relative_path)
             └── Observation generation
@@ -156,5 +126,4 @@ Agent
                            └── Ingested version
 ```
 
-A logical file can have many observations and ingested versions over
-time. Multiple versions can reference the same content object.
+A logical file can have many observations and ingested versions over time. Multiple versions can reference the same content object.

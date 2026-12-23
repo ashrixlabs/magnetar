@@ -21,7 +21,7 @@ type Config struct {
 	Storage    StorageConfig    `yaml:"storage"`
 	Staging    StagingConfig    `yaml:"staging"`
 	Ingestion  IngestionConfig  `yaml:"ingestion"`
-	Agent      AgentConfig      `yaml:"agent"`
+	Edge       EdgeConfig       `yaml:"edge"`
 	Background BackgroundConfig `yaml:"background"`
 }
 
@@ -61,7 +61,7 @@ type StagingConfig struct {
 
 type IngestionConfig struct {
 	MaxConcurrentUploads       int      `yaml:"max_concurrent_uploads"`
-	MaxConcurrentPerAgent      int      `yaml:"max_concurrent_per_agent"`
+	MaxConcurrentPerEdge       int      `yaml:"max_concurrent_per_edge"`
 	MaxConcurrentStaging       int      `yaml:"max_concurrent_staging"`
 	OperationTimeout           Duration `yaml:"operation_timeout"`
 	UploadSessionTTL           Duration `yaml:"upload_session_ttl"`
@@ -76,7 +76,7 @@ type IngestionConfig struct {
 	PromotionRetryInterval     Duration `yaml:"promotion_retry_interval"`
 }
 
-type AgentConfig struct {
+type EdgeConfig struct {
 	CredentialTTL Duration `yaml:"credential_ttl"`
 }
 
@@ -130,7 +130,7 @@ func DefaultConfig() Config {
 		},
 		Ingestion: IngestionConfig{
 			MaxConcurrentUploads:       10,
-			MaxConcurrentPerAgent:      10,
+			MaxConcurrentPerEdge:       10,
 			MaxConcurrentStaging:       10,
 			OperationTimeout:           Duration(10 * time.Second),
 			UploadSessionTTL:           Duration(10 * time.Second),
@@ -155,7 +155,7 @@ func DefaultConfig() Config {
 		Staging: StagingConfig{
 			Directory: filepath.Join(os.TempDir(), "magnetar"),
 		},
-		Agent: AgentConfig{
+		Edge: EdgeConfig{
 			CredentialTTL: Duration(2160 * time.Hour),
 		},
 		Background: BackgroundConfig{
@@ -312,8 +312,8 @@ func (c Config) Validate() error {
 		return fmt.Errorf("ingestion.max_concurrent_uploads must be greater than zero")
 	}
 
-	if c.Ingestion.MaxConcurrentPerAgent <= 0 {
-		return fmt.Errorf("ingestion.max_concurrent_per_agent must be greater than zero")
+	if c.Ingestion.MaxConcurrentPerEdge <= 0 {
+		return fmt.Errorf("ingestion.max_concurrent_per_edge must be greater than zero")
 	}
 
 	if c.Ingestion.MaxConcurrentStaging <= 0 {

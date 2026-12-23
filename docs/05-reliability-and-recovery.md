@@ -15,7 +15,7 @@ The central metadata database is authoritative for:
 -   Content-object metadata.
 -   The ingested version ledger.
 
-Agent-local SQLite state helps the agent recover its own work, but it does not override server state.
+Edge-local SQLite state helps the Edge recover its own work, but it does not override server state.
 
 The staging filesystem contains bytes, but bytes beyond the database's durable offset are not trusted.
 
@@ -29,7 +29,7 @@ For each accepted chunk, the server follows this order:
 1.  Write chunk bytes to the staging file.
 2.  Synchronize the staging file.
 3.  Commit the new durable offset in the database.
-4.  Acknowledge the offset to the agent.
+4.  Acknowledge the offset to the Edge.
 
 This ordering is central to the protocol.
 
@@ -162,5 +162,4 @@ Important tests include:
 -   Cleanup crash after file removal but before marker update.
 -   Transient object-storage errors during reconciliation.
 -   Shutdown while finalization or promotion is active.
-
 

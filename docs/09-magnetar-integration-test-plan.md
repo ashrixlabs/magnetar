@@ -2,7 +2,7 @@
 
 **Purpose:** Reference guide for Magnetar's end-to-end system integration test suite under [tests/integration](/tests/integration/00-harness_test.go).
 
-The suite validates Magnetar as an assembled ingestion platform across the agent, gRPC transport, database (SQLite/PostgreSQL), staging filesystem, background workers, and S3-compatible object storage (MinIO), injecting deterministic faults at component boundaries.
+The suite validates Magnetar as an assembled ingestion platform across the Edge, gRPC transport, database (SQLite/PostgreSQL), staging filesystem, background workers, and S3-compatible object storage (MinIO), injecting deterministic faults at component boundaries.
 
 > Core question: When a failure occurs between two system operations, can Magnetar preserve data integrity, recover its durable state, and continue processing safely?
 
@@ -53,15 +53,15 @@ Set `MAGNETAR_TEST_DATABASE_URL` to run against PostgreSQL instead of the defaul
 
 | ID | Scenario | Test Function | Verified Outcome |
 |---|---|---|---|
-| IT-03 | Agent disconnects during chunk upload | `TestUploadResumesFromServerOffsetAfterAgentDisconnect` | Upload resumes from the authoritative server offset. |
+| IT-03 | Edge disconnects during chunk upload | `TestUploadResumesFromServerOffsetAfterAgentDisconnect` | Upload resumes from the authoritative server offset. |
 | IT-04 | RPC response lost after chunk persistence | `TestLostChunkAckRetryIsSafe` | Retrying the chunk does not duplicate bytes or corrupt the staged file. |
-| IT-05 | Server restarts during an upload | `TestServerRestartDuringUpload` | Session is recovered and the agent resumes safely. |
+| IT-05 | Server restarts during an upload | `TestServerRestartDuringUpload` | Session is recovered and the Edge resumes safely. |
 | IT-06 | Staging write/sync succeeds, DB offset commit fails | `TestOffsetCommitFailureDoesNotAcknowledgeBytes` | Uncommitted bytes are not acknowledged; recovery truncates to the last durable offset. |
 | IT-07 | Staging file disappears during an upload | `TestStagingFileDisappearsDuringUpload` | Session recovers from offset zero per the upload protocol. |
 | IT-08 | Staging file shorter than durable offset | `TestStagingFileShorterThanDurableOffset` | Recovery detects inconsistency and resets progress safely. |
 | IT-09 | Same file uploaded after successful commit | `TestRepeatedObservationAfterCommitTransfersNothing` | Avoids unnecessary content transfer where protocol and metadata permit. |
 | IT-10 | New generation arrives while upload is active | `TestNewGenerationWhileUploadActive` | Session reuse or supersession follows generation rules without corrupting either upload. |
-| IT-11 | Agent disconnects immediately after finalization | `TestAgentDisconnectsImmediatelyAfterFinalization` | Durable finalization work remains recoverable and promotion proceeds. |
+| IT-11 | Edge disconnects immediately after finalization | `TestAgentDisconnectsImmediatelyAfterFinalization` | Durable finalization work remains recoverable and promotion proceeds. |
 
 ---
 
@@ -131,11 +131,11 @@ Set `MAGNETAR_TEST_DATABASE_URL` to run against PostgreSQL instead of the defaul
 | ID | Scenario | Test Function | Verified Outcome |
 |---|---|---|---|
 | IT-45 | Global concurrent upload limit exceeded | `TestGlobalUploadLimitRejectsExcessWithoutQueuing` | Excess requests are rejected without unbounded queuing. |
-| IT-46 | Per-agent upload limit exceeded | `TestPerAgentLimitDoesNotBlockOtherAgents` | Affected agent is constrained without blocking unrelated agents. |
+| IT-46 | Per-Edge upload limit exceeded | `TestPerAgentLimitDoesNotBlockOtherAgents` | Affected Edge is constrained without blocking unrelated Edges. |
 | IT-47 | Staging quota exhausted | `TestStagingQuotaExhaustionIsRejectedSafely` / `TestStagingQuotaIsReleasedWhenCleanupRemovesData` | New staging admission is rejected safely and released after cleanup. |
 | IT-48 | Concurrent finalization capacity exceeded | `TestFinalizationCapacityRejectsExcessWithoutQueuing` | Excess requests are rejected without unbounded queuing. |
 | IT-49 | Several large files upload simultaneously | `TestSimultaneousLargeUploadsDoNotCorruptEachOther` | No cross-session data corruption occurs. |
-| IT-50 | Multiple agents upload concurrently | `TestConcurrentAgentsStayIsolated` | Ownership and isolation remain correct. |
+| IT-50 | Multiple Edges upload concurrently | `TestConcurrentAgentsStayIsolated` | Ownership and isolation remain correct. |
 | IT-51 | Requests cancelled during active uploads | `TestCancelledRequestsReleaseTheirResources` | Locks, permits, and resources are released correctly. |
 | IT-52 | Storage slows down during concurrent uploads | `TestSlowStorageKeepsAdmissionAndResourcesBounded` | Resource consumption remains bounded and admission control stays effective. |
 

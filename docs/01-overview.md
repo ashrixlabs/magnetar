@@ -2,7 +2,7 @@
 
 ## What is Magnetar?
 
-Magnetar is a file ingestion platform built in Go. It uses centrally managed edge agents to discover files in configured locations and send those files to a central server for durable ingestion.
+Magnetar is a file ingestion platform built in Go. It uses centrally managed Edges to discover files in configured locations and send those files to a central server for durable ingestion.
 
 The central server verifies the received content, stores it in S3-compatible object storage, and records logical file versions in a metadata database.
 
@@ -28,7 +28,7 @@ A collection system must account for process restarts, partial writes, lost resp
 
 Magnetar separates responsibilities:
 
--   Edge agents discover files and initiate outbound transfers.
+-   Edges discover files and initiate outbound transfers.
 -   The central server owns upload-session state and the authoritative durable offset.
 -   A staging filesystem holds incomplete uploads.
 -   Background workers verify completed uploads and commit content.
@@ -58,13 +58,13 @@ Finalization, commit, cleanup, and reconciliation are handled by bounded backgro
 
 ### Simple deployment boundary
 
-Agents initiate outbound gRPC connections to the server over TLS. The current v0.1 architecture is designed around a single active server process, not multiple coordinated replicas.
+Edges initiate outbound gRPC connections to the server over TLS. The current v0.1 architecture is designed around a single active server process, not multiple coordinated replicas.
 
 ## Main components
 
 -   **Server:** control and ingestion endpoint, HTTP management API, authentication, upload coordination, and background workers.
--   **Agent:** local source scanner and outbound transfer client.
--   **Metadata database:** durable state for agents, sources, sessions, content objects, and versions.
+-   **Edge:** local source scanner and outbound transfer client.
+-   **Metadata database:** durable state for Edges, sources, sessions, content objects, and versions.
 -   **Staging storage:** temporary upload data on the server.
 -   **Object storage:** durable content storage using S3-compatible APIs.
 
@@ -80,36 +80,20 @@ Operational endpoints:
 - `GET /metrics` exposes Prometheus metrics from the server's private metrics
   registry.
 
-Health, readiness, metrics, and login are public endpoints. Management routes
-under `/api` require an authenticated session. Login creates an HTTP-only
-session cookie and returns a CSRF token; state-changing `/api` requests must
-send that token in `X-CSRF-Token`. Sessions use idle and maximum lifetime
-timeouts and protect login attempts with rate limiting.
+Health, readiness, metrics, and login are public endpoints. Management routes under `/api` require an authenticated session. Login creates an HTTP-only session cookie and returns a CSRF token; state-changing `/api` requests must
+send that token in `X-CSRF-Token`. Sessions use idle and maximum lifetime timeouts and protect login attempts with rate limiting.
 
-The HTTP API provides administrative routes for sources, agents and agent
-credentials, ingested versions and version content, and upload sessions.
-The management API is not a replacement for the gRPC ingestion transport.
+The HTTP API provides administrative routes for sources, Edges and Edge credentials, ingested versions and version content, and upload sessions. The management API is not a replacement for the gRPC ingestion transport.
 
-The HTTP server requires admin credentials supplied through
-`MAGNETAR_ADMIN_PASSWORD_HASH` or `MAGNETAR_ADMIN_PASSWORD`. The hash form is
-preferred. See [Configuration](07-configuration.md#http-admin-credentials)
+The HTTP server requires admin credentials supplied through `MAGNETAR_ADMIN_PASSWORD_HASH` or `MAGNETAR_ADMIN_PASSWORD`. The hash form is preferred. See [Configuration](07-configuration.md#http-admin-credentials)
 for setup details.
 
 ## What Magnetar is not
 
-Magnetar is not an extraction pipeline, parser, search index, RAG
-system, AI workflow engine, or two-way synchronization product. It
-collects and versions file content; downstream systems can consume the stored content and lifecycle information.
+Magnetar is not an extraction pipeline, parser, search index, RAG system, AI workflow engine, or two-way synchronization product. It collects and versions file content; downstream systems can consume the stored content and lifecycle information.
 
 ## Current scope and limitations
 
-The current design includes Linux agents, outbound gRPC/TLS, SQLite and
-PostgreSQL metadata backends, filesystem staging, S3-compatible object
-storage, resumable chunk uploads, verification, commit, recovery,
-cleanup, and reconciliation.
+The current design includes Linux Edges, outbound gRPC/TLS, SQLite and PostgreSQL metadata backends, filesystem staging, S3-compatible object storage, resumable chunk uploads, verification, commit, recovery, cleanup, and reconciliation.
 
-The current v0.1 design does not provide coordinated multi-server
-operation. Process-local locks and admission controls are not
-distributed coordination mechanisms. Deploying multiple server instances
-against shared resources would require additional coordination
-guarantees.
+The current v0.1 design does not provide coordinated multi-server operation. Process-local locks and admission controls are not distributed coordination mechanisms. Deploying multiple server instances against shared resources would require additional coordination guarantees.

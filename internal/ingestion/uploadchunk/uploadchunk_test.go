@@ -183,7 +183,7 @@ func newOrderingService(
 
 	admission, err := backpressure.NewUploadAdmission(backpressure.UploadAdmissionConfig{
 		MaxConcurrentUploads:  100,
-		MaxConcurrentPerAgent: 100,
+		MaxConcurrentPerEdge:  100,
 		MaxConcurrentStaging:  3,
 		OperationTimeout:      30 * time.Second,
 	}, nil)

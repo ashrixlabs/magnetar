@@ -6,12 +6,12 @@ testdata_dir = "testdata"
 tmp_dir = "tmp"
 
 [build]
-  args_bin = ["start", "generate-only true"]
-  bin = "./tmp/magnetar-agent"
-  cmd = "go build -o ./tmp/magnetar-agent ./cmd/magnetar-agent"
+  args_bin = ["start", "--config ../configs/edge.yaml"]
+  bin = "./tmp/magnetar-edge"
+  cmd = "go build -o ./tmp/magnetar-edge ./cmd/magnetar-edge"
   delay = 1000
-  entrypoint = ["./tmp/magnetar-agent"]
-  exclude_dir = ["assets", "tmp", "vendor", "testdata"]
+  entrypoint = ["./tmp/magnetar-edge"]
+  exclude_dir = ["assets", "tmp", "vendor", "testdata", "web", "docs"]
   exclude_file = []
   exclude_regex = ["_test.go"]
   exclude_unchanged = false
