@@ -1,4 +1,3 @@
-
 package state
 
 import (
@@ -22,14 +21,14 @@ const (
 )
 
 type File struct {
-	SourceID      string
-	RelativePath  string
-	Generation    int64
+	SourceID     string
+	RelativePath string
+	Generation   int64
 
-	Size          int64
-	MtimeNS       int64
-	CtimeNS       int64
-	SHA256        []byte
+	Size    int64
+	MtimeNS int64
+	CtimeNS int64
+	SHA256  []byte
 
 	State         FileState
 	SessionID     string
@@ -39,7 +38,7 @@ type File struct {
 	NextAttemptAt sql.NullInt64
 	LastError     string
 
-	UpdatedAt     int64
+	UpdatedAt int64
 }
 
 // ObserveFile inserts a new observation or advances its generation
@@ -335,10 +334,9 @@ func (s *Store) ListDueFiles(ctx context.Context, limit int) ([]File, error) {
 	return files, rows.Err()
 }
 
-
 func (s *Store) ListRecoverableFiles(
-    ctx context.Context,
-    limit int,
+	ctx context.Context,
+	limit int,
 ) ([]File, error) {
 	if limit <= 0 {
 		return nil, errors.New("limit must be positive")

@@ -1,6 +1,5 @@
 package auth
 
-
 import (
 	"crypto/rand"
 	"crypto/subtle"

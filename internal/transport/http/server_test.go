@@ -30,7 +30,7 @@ func testDependencies(t *testing.T, hash string) Dependencies {
 	testDB := testutil.NewTestDB(t)
 	repos := testDB.Repositories()
 	agentService := agent.NewAgentService(repos.Agents, repos.AgentConfigs, time.Hour)
-	sourceService := agent.NewSourceService(repos.Sources, repos.Agents)
+	sourceService := agent.NewSourceService(repos.Sources, repos.Agents, repos.AgentConfigs)
 	admin := adminservice.NewAdminService(repos.Versions, repos.UploadSessions, repos.ContentObjects, &objectStoreStub{})
 	return Dependencies{
 		AgentService: agentService, SourceService: sourceService, AdminIngestion: admin,

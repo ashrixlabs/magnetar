@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/ashrixlabs/magnetar/internal/agent"
@@ -71,7 +72,12 @@ func (h *ManagementHandler) GetConfig(ctx context.Context, req *pb.GetConfigRequ
 	}
 
 	if !result.NotModified {
-		response.ConfigJson = result.Config
+		// Convert to JSON
+		configJSON, err := json.Marshal(result.Config)
+		if err != nil {
+			return nil, status.Error(codes.Internal, "failed to marshal config")
+		}
+		response.ConfigJson = configJSON
 	}
 
 	return response, nil

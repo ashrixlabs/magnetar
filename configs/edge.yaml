@@ -9,6 +9,7 @@ upload_workers: 4
 chunk_bytes: 1048576
 rpc_timeout: "30s"
 heartbeat_interval: "30s"
+server_plaintext: true
 
 # agents:
 #   - name: "dd0f386f-d1f8-4640-9e61-2caa4aada2c5"

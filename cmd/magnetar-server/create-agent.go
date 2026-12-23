@@ -72,7 +72,7 @@ func newCredentialIssuer(ctx context.Context, cfg config.Config) (*agent.AgentSe
 	}
 
 	agentService := agent.NewAgentService(
-		repositories.Agents, 
+		repositories.Agents,
 		repositories.AgentConfigs,
 		cfg.Edge.CredentialTTL.Value(),
 	)

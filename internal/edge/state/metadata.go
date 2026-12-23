@@ -1,4 +1,3 @@
-
 package state
 
 import (
@@ -8,7 +7,7 @@ import (
 	"fmt"
 )
 
-func (s *Store) SetMetadata(ctx context.Context,key, value string) error {
+func (s *Store) SetMetadata(ctx context.Context, key, value string) error {
 	if key == "" {
 		return errors.New("metadata key is required")
 	}

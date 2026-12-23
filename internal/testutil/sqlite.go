@@ -152,7 +152,7 @@ func seedAgent(t testing.TB, repos *factory.Repositories, name string) agent.Age
 		name = "test-agent"
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5 *time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	id := uuid.NewString()
 
@@ -193,7 +193,7 @@ func seedSource(
 		MaxFileBytes:    maxFileBytes,
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10 *time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := repos.Sources.Create(
@@ -221,7 +221,6 @@ func seedSource(
 	return created
 }
 
-func (p *SQLite) DbType() string {return "sqlite"}
-
+func (p *SQLite) DbType() string { return "sqlite" }
 
 var _ TestDB = (*SQLite)(nil)

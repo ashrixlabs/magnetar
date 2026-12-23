@@ -23,8 +23,6 @@ type TestDB interface {
 	DbType() string
 }
 
-
-
 // NewTestDB opens PostgreSQL when MAGNETAR_TEST_DATABASE_URL is set in the
 // environment, and automatically falls back to an isolated on-disk SQLite
 // database otherwise. Migrations are applied in both cases.

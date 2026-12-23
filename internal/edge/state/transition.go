@@ -1,13 +1,12 @@
 package state
 
-
 import (
 	"context"
 	"errors"
 	"fmt"
 )
 
-func (s *Store) BeginUpload(ctx context.Context,sourceID, path string,generation int64) error {
+func (s *Store) BeginUpload(ctx context.Context, sourceID, path string, generation int64) error {
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE files SET
 			state = 'INITIALIZING',

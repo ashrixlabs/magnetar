@@ -81,7 +81,6 @@ func sqliteDSNWithPragmas(dsn string) string {
 	return dsn + sep + strings.Join(params, "&")
 }
 
-
 // MigrateSQLite applies embedded SQLite migrations using Goose.
 func MigrateSQLite(ctx context.Context, db *sql.DB, logger *slog.Logger) error {
 	if ctx == nil {

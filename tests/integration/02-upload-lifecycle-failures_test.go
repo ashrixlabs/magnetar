@@ -46,8 +46,6 @@ func TestUploadResumesFromServerOffsetAfterAgentDisconnect(t *testing.T) {
 	step("commit_is_byte_exact", func(t *testing.T) { h.FinishAndVerify(t, ctx, sid, file, 1) })
 }
 
-
-
 // ---------- IT-04 ----------
 
 func TestLostChunkAckRetryIsSafe(t *testing.T) {
@@ -104,7 +102,6 @@ func TestLostChunkAckRetryIsSafe(t *testing.T) {
 		h.FinishAndVerify(t, ctx, sid, file, 1)
 	})
 }
-
 
 // ---------- IT-05 ----------
 
@@ -185,7 +182,6 @@ func TestOffsetCommitFailureDoesNotAcknowledgeBytes(t *testing.T) {
 	})
 }
 
-
 // ---------- IT-07 ----------
 
 func TestStagingFileDisappearsDuringUpload(t *testing.T) {
@@ -227,7 +223,6 @@ func TestStagingFileDisappearsDuringUpload(t *testing.T) {
 		h.FinishAndVerify(t, ctx, sid, file, 1)
 	})
 }
-
 
 // ---------- IT-08 ----------
 
@@ -281,7 +276,6 @@ func TestStagingFileShorterThanDurableOffset(t *testing.T) {
 	})
 }
 
-
 // ---------- IT-09 ----------
 
 func TestRepeatedObservationAfterCommitTransfersNothing(t *testing.T) {
@@ -327,7 +321,6 @@ func TestRepeatedObservationAfterCommitTransfersNothing(t *testing.T) {
 		}
 	})
 }
-
 
 // IT 10
 
@@ -392,13 +385,13 @@ func TestNewGenerationWhileUploadActive(t *testing.T) {
 				len(versions), versions[0].ObservationGeneration)
 		}
 		if _, err := h.Client.OpenOrResumeUpload(ctx, &pb.OpenOrResumeUploadRequest{
-			SourceId: h.SourceID,
-			RelativePath: v1.Path,
+			SourceId:              h.SourceID,
+			RelativePath:          v1.Path,
 			ObservationGeneration: 1,
-			ExpectedSize: int64(len(v1.Data)),
-			ExpectedSha256: v1.SHA[:],
-			SourceMtimeNs: 1_700_000_000_000_000_000,
-			SourceCtimeNs: 1_700_000_000_000_000_001,
+			ExpectedSize:          int64(len(v1.Data)),
+			ExpectedSha256:        v1.SHA[:],
+			SourceMtimeNs:         1_700_000_000_000_000_000,
+			SourceCtimeNs:         1_700_000_000_000_000_001,
 		}, grpc.WaitForReady(true)); err == nil {
 			t.Fatal("generation 1 accepted after generation 2 committed")
 		}

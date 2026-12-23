@@ -157,29 +157,29 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	return output.Body, nil
 }
 
-func (s *Store) GetSignedURL(ctx context.Context,key string,ttl time.Duration) (string, error) {
-    if key == "" {
-        return "", errors.New("object key is required")
-    }
+func (s *Store) GetSignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if key == "" {
+		return "", errors.New("object key is required")
+	}
 
-    if ttl <= 0 {
-        return "", errors.New("signed URL TTL must be positive")
-    }
+	if ttl <= 0 {
+		return "", errors.New("signed URL TTL must be positive")
+	}
 
-    presigner := s3.NewPresignClient(s.client.API)
+	presigner := s3.NewPresignClient(s.client.API)
 
-    result, err := presigner.PresignGetObject(
-        ctx,
-        &s3.GetObjectInput{
-            Bucket: aws.String(s.client.Bucket),
-            Key:    aws.String(key),
-        },
-        s3.WithPresignExpires(ttl),
-    )
-    if err != nil {
-        return "", fmt.Errorf("presign get object: %w", err)
-    }
-    return result.URL, nil
+	result, err := presigner.PresignGetObject(
+		ctx,
+		&s3.GetObjectInput{
+			Bucket: aws.String(s.client.Bucket),
+			Key:    aws.String(key),
+		},
+		s3.WithPresignExpires(ttl),
+	)
+	if err != nil {
+		return "", fmt.Errorf("presign get object: %w", err)
+	}
+	return result.URL, nil
 }
 
 func (s *Store) Delete(ctx context.Context, key string) error {

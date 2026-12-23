@@ -11,9 +11,9 @@ import (
 const onlineHeartbeatWindow = 2 * time.Minute
 
 type agentHandler struct {
-	agents     *agent.AgentService
-	sources    *agent.SourceService
-	now        func() time.Time
+	agents  *agent.AgentService
+	sources *agent.SourceService
+	now     func() time.Time
 }
 
 type agentSummaryResponse struct {
@@ -45,11 +45,11 @@ type listAgentsResponse struct {
 }
 
 type agentConfigResponse struct {
-	AgentID   string          `json:"agent_id"`
-	Revision  int64           `json:"revision"`
-	Config    json.RawMessage `json:"config"`
-	CreatedAt string          `json:"created_at"`
-	UpdatedAt string          `json:"updated_at"`
+	AgentID   string                  `json:"agent_id"`
+	Revision  int64                   `json:"revision"`
+	Config    agent.AgentParsedConfig `json:"config"`
+	CreatedAt string                  `json:"created_at"`
+	UpdatedAt string                  `json:"updated_at"`
 }
 
 type listAgentConfigRevisionsResponse struct {
@@ -90,11 +90,10 @@ func toAgentSummary(a agent.Agent, now time.Time) agentSummaryResponse {
 	}
 }
 
-func toAgentConfigResponse(c agent.AgentConfig) agentConfigResponse {
+func toAgentConfigResponse(c agent.AgentParsedConfig) agentConfigResponse {
 	return agentConfigResponse{
 		AgentID:   c.AgentID,
 		Revision:  c.Revision,
-		Config:    c.Config,
 		CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339Nano),
 		UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}
@@ -104,7 +103,7 @@ func NewAgentHandler(agents *agent.AgentService, sources *agent.SourceService, n
 	return &agentHandler{
 		agents:  agents,
 		sources: sources,
-		now: now,
+		now:     now,
 	}
 }
 
@@ -200,7 +199,20 @@ func (h *agentHandler) ListConfigRevisions(w http.ResponseWriter, r *http.Reques
 
 	items := make([]agentConfigResponse, 0, len(res.Items))
 	for _, c := range res.Items {
-		items = append(items, toAgentConfigResponse(c))
+		var parsedConfig agent.ParsedConfig
+		err := json.Unmarshal(c.Config, &parsedConfig)
+		if err != nil {
+			mapServiceError(w, err)
+			return
+		}
+		parsedAgent := agent.AgentParsedConfig{
+			ID:        c.ID,
+			AgentID:   c.AgentID,
+			Config:    parsedConfig,
+			CreatedAt: c.CreatedAt,
+			UpdatedAt: c.UpdatedAt,
+		}
+		items = append(items, toAgentConfigResponse(parsedAgent))
 	}
 
 	var nextCursor *string

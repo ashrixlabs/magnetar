@@ -108,15 +108,23 @@ func TestManagementHandler_HeartbeatRequiresPrincipal(t *testing.T) {
 }
 
 func TestManagementHandler_GetConfig(t *testing.T) {
-	config := json.RawMessage(`{
-        "schema_version": 1,
-        "sources": []
-    }`)
+	cfg := agent.ParsedConfig{
+		Sources: []agent.Source{
+			{
+				ID:              "source-1",
+				Name:            "source-1",
+				RootPathLabel:   "/path/to/source-1",
+				ScanIntervalSec: 60,
+				Enabled:         true,
+				MaxFileBytes:    40000,
+			},
+		},
+	}
 
 	service := &mockManagementService{
 		configResult: agent.ConfigResult{
 			Revision:    5,
-			Config:      config,
+			Config:      cfg,
 			UpdatedAt:   time.Now(),
 			NotModified: false,
 		},
@@ -142,8 +150,40 @@ func TestManagementHandler_GetConfig(t *testing.T) {
 		t.Fatal("expected changed configuration")
 	}
 
-	if string(response.ConfigJson) != string(config) {
-		t.Fatalf("unexpected config: %s", response.ConfigJson)
+	// Parse the config to parseconfig and compare
+	var got agent.ParsedConfig
+	if err := json.Unmarshal([]byte(response.ConfigJson), &got); err != nil {
+		t.Fatal(err)
+	}
+
+	// compare source[0]
+	if got.Sources[0] != cfg.Sources[0] {
+		t.Fatalf("unexpected config: %+v, want %+v", got, cfg)
+	}
+
+	// compare root path label
+	if got.Sources[0].RootPathLabel != cfg.Sources[0].RootPathLabel {
+		t.Fatalf("unexpected root path label: %s, want %s", got.Sources[0].RootPathLabel, cfg.Sources[0].RootPathLabel)
+	}
+
+	// compare scan interval seconds
+	if got.Sources[0].ScanIntervalSec != cfg.Sources[0].ScanIntervalSec {
+		t.Fatalf("unexpected scan interval seconds: %d, want %d", got.Sources[0].ScanIntervalSec, cfg.Sources[0].ScanIntervalSec)
+	}
+
+	// compare enabled
+	if got.Sources[0].Enabled != cfg.Sources[0].Enabled {
+		t.Fatalf("unexpected enabled: %t, want %t", got.Sources[0].Enabled, cfg.Sources[0].Enabled)
+	}
+
+	// compare max file bytes
+	if got.Sources[0].MaxFileBytes != cfg.Sources[0].MaxFileBytes {
+		t.Fatalf("unexpected max file bytes: %d, want %d", got.Sources[0].MaxFileBytes, cfg.Sources[0].MaxFileBytes)
+	}
+
+	// compare name
+	if got.Sources[0].Name != cfg.Sources[0].Name {
+		t.Fatalf("unexpected name: %s, want %s", got.Sources[0].Name, cfg.Sources[0].Name)
 	}
 
 	if service.configAgentID != "agent-123" {

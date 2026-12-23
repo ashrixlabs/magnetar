@@ -8,10 +8,10 @@ import (
 )
 
 type UploadAdmissionConfig struct {
-	MaxConcurrentUploads  int
-	MaxConcurrentPerEdge  int
-	MaxConcurrentStaging  int
-	OperationTimeout      time.Duration
+	MaxConcurrentUploads int
+	MaxConcurrentPerEdge int
+	MaxConcurrentStaging int
+	OperationTimeout     time.Duration
 }
 
 type UploadAdmission struct {
@@ -50,7 +50,7 @@ func (a *UploadAdmission) AcquireUpload(
 	agentID string,
 	sessionID string,
 ) (func(), error) {
-	releaseGlobal, err := a.global.Acquire()	
+	releaseGlobal, err := a.global.Acquire()
 	if err != nil {
 		a.metrics.reject("global")
 		return nil, err

@@ -214,7 +214,7 @@ func TestFakeClock(t *testing.T) {
 	}
 
 	next := clock.Advance(5 * time.Minute)
-	if !next.Equal(start.Add(5 * time.Minute)) || !clock.Now().Equal(next) {
+	if !next.Equal(start.Add(5*time.Minute)) || !clock.Now().Equal(next) {
 		t.Fatalf("Advance failed: got %v", clock.Now())
 	}
 

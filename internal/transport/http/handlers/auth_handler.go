@@ -15,8 +15,6 @@ import (
 	"golang.org/x/time/rate"
 )
 
-
-
 const cookieName = "magnetar_session"
 
 type AuthConfig struct {
@@ -44,7 +42,6 @@ type ipLimiter struct {
 	l    *rate.Limiter
 	seen time.Time
 }
-
 
 func NewAuthHandler(cfg AuthConfig, log *slog.Logger) (*AuthHandler, error) {
 	if cfg.IdleTimeout <= 0 {
@@ -123,7 +120,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	ip := h.clientIP(r)
 	if !h.allow(ip) {
 		w.Header().Set("Retry-After", "2")
-		writeJSON(w, http.StatusTooManyRequests,  errBody("too many attempts"))
+		writeJSON(w, http.StatusTooManyRequests, errBody("too many attempts"))
 		return
 	}
 	select {

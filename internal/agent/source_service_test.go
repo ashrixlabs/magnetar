@@ -15,6 +15,7 @@ import (
 
 func newTestSourceService(t *testing.T) (
 	*agent.SourceService,
+	*agent.AgentService,
 	testutil.TestDB,
 	*testutil.DecoratedRepositories,
 	string,
@@ -24,14 +25,15 @@ func newTestSourceService(t *testing.T) (
 	db := testutil.NewTestDB(t)
 	created := db.SeedAgent(t, "source-service-test-agent")
 	decorated := db.Decorated()
-	service := agent.NewSourceService(decorated.Sources, decorated.Agents)
+	service := agent.NewSourceService(decorated.Sources, decorated.Agents, decorated.AgentConfigs)
+	agentSvc := agent.NewAgentService(decorated.Agents, decorated.AgentConfigs, 10*time.Minute)
 
-	return service, db, decorated, created.ID
+	return service, agentSvc, db, decorated, created.ID
 }
 
 func TestSourceService_Create(t *testing.T) {
 	t.Run("generates ID and trims fields", func(t *testing.T) {
-		svc, _, _, agentID := newTestSourceService(t)
+		svc, _, _, _, agentID := newTestSourceService(t)
 		ctx := context.Background()
 
 		got, err := svc.Create(ctx, agent.CreateSourceParams{
@@ -62,7 +64,7 @@ func TestSourceService_Create(t *testing.T) {
 	})
 
 	t.Run("accepts explicit valid ID", func(t *testing.T) {
-		svc, _, _, agentID := newTestSourceService(t)
+		svc, _, _, _, agentID := newTestSourceService(t)
 		explicitID := uuid.NewString()
 
 		got, err := svc.Create(context.Background(), agent.CreateSourceParams{
@@ -82,7 +84,7 @@ func TestSourceService_Create(t *testing.T) {
 	})
 
 	t.Run("validation errors", func(t *testing.T) {
-		svc, _, _, agentID := newTestSourceService(t)
+		svc, _, _, _, agentID := newTestSourceService(t)
 		ctx := context.Background()
 
 		tests := []struct {
@@ -163,7 +165,7 @@ func TestSourceService_Create(t *testing.T) {
 	})
 
 	t.Run("unknown agent returns ErrNotFound", func(t *testing.T) {
-		svc, _, decorated, _ := newTestSourceService(t)
+		svc, _, _, decorated, _ := newTestSourceService(t)
 		createCalled := false
 		decorated.Sources.CreateFn = func(ctx context.Context, params agent.CreateSourceParams) error {
 			createCalled = true
@@ -186,7 +188,7 @@ func TestSourceService_Create(t *testing.T) {
 	})
 
 	t.Run("propagates repository Create error", func(t *testing.T) {
-		svc, _, decorated, agentID := newTestSourceService(t)
+		svc, _, _, decorated, agentID := newTestSourceService(t)
 		repoErr := errors.New("insert failed")
 		decorated.Sources.CreateFn = func(ctx context.Context, params agent.CreateSourceParams) error {
 			return repoErr
@@ -206,7 +208,7 @@ func TestSourceService_Create(t *testing.T) {
 }
 
 func TestSourceService_GetByID(t *testing.T) {
-	svc, db, _, agentID := newTestSourceService(t)
+	svc, _, db, _, agentID := newTestSourceService(t)
 	ctx := context.Background()
 
 	seeded := db.SeedSource(t, agentID, 4096)
@@ -229,7 +231,7 @@ func TestSourceService_GetByID(t *testing.T) {
 }
 
 func TestSourceService_ListAndListByAgent(t *testing.T) {
-	svc, db, _, agentID := newTestSourceService(t)
+	svc, _, db, _, agentID := newTestSourceService(t)
 	ctx := context.Background()
 
 	otherAgent := db.SeedAgent(t, "other-source-agent")
@@ -301,7 +303,7 @@ func TestSourceService_ListAndListByAgent(t *testing.T) {
 }
 
 func TestSourceService_Update(t *testing.T) {
-	svc, db, _, agentID := newTestSourceService(t)
+	svc, _, db, _, agentID := newTestSourceService(t)
 	ctx := context.Background()
 
 	seeded := db.SeedSource(t, agentID, 1024)
@@ -362,7 +364,7 @@ func TestSourceService_Update(t *testing.T) {
 }
 
 func TestSourceService_Delete(t *testing.T) {
-	svc, db, _, agentID := newTestSourceService(t)
+	svc, _, db, _, agentID := newTestSourceService(t)
 	ctx := context.Background()
 
 	if err := svc.Delete(ctx, "not-a-uuid"); !errors.Is(err, agent.ErrInvalidSourceConfig) {
@@ -400,3 +402,200 @@ func TestSourceService_Delete(t *testing.T) {
 	}
 }
 
+func TestCreateSourceCreatesConfigRevision(t *testing.T) {
+	svc, agentConfigSvc, _, _, agentID := newTestSourceService(t)
+
+	// Create a source and verify the service.
+	got, err := svc.Create(context.Background(), agent.CreateSourceParams{
+		Name:            "test",
+		AgentID:         agentID,
+		RootPathLabel:   "/test",
+		ScanIntervalSec: 40,
+		MaxFileBytes:    100000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := agentConfigSvc.GetConfig(context.Background(), agentID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.NotModified {
+		t.Fatal("unexpected not_modified")
+	}
+
+	if len(result.Config.Sources) != 1 {
+		t.Fatalf("expected 1 source, got %d", len(result.Config.Sources))
+	}
+
+	if result.Config.Sources[0].Name != "test" {
+		t.Fatalf("expected name 'test', got %q", result.Config.Sources[0].Name)
+	}
+
+	config, err := svc.GetByID(context.Background(), got.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Name != "test" {
+		t.Fatalf("expected name 'test', got %q", config.Name)
+	}
+}
+
+func TestCreatesMultipleSourcesAndConfigRevision(t *testing.T) {
+	svc, agentConfigSvc, _, _, agentID := newTestSourceService(t)
+	ctx := context.Background()
+
+	// Create a source
+	_, err := svc.Create(ctx, agent.CreateSourceParams{
+		Name:            "test",
+		AgentID:         agentID,
+		RootPathLabel:   "/test",
+		ScanIntervalSec: 40,
+		MaxFileBytes:    100000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Check Config
+	result, err := agentConfigSvc.GetConfig(context.Background(), agentID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.NotModified {
+		t.Fatal("unexpected not_modified")
+	}
+
+	if len(result.Config.Sources) != 1 {
+		t.Fatalf("expected 1 source, got %d", len(result.Config.Sources))
+	}
+
+	if result.Config.Sources[0].Name != "test" {
+		t.Fatalf("expected name 'test', got %q", result.Config.Sources[0].Name)
+	}
+
+	// Create another source
+	_, err = svc.Create(ctx, agent.CreateSourceParams{
+		Name:            "test2",
+		AgentID:         agentID,
+		RootPathLabel:   "/test2",
+		ScanIntervalSec: 40,
+		MaxFileBytes:    100000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Check Config
+	result, err = agentConfigSvc.GetConfig(context.Background(), agentID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.NotModified {
+		t.Fatal("unexpected not_modified")
+	}
+
+	if len(result.Config.Sources) != 2 {
+		t.Fatalf("expected 2 sources, got %d", len(result.Config.Sources))
+	}
+
+	if result.Config.Sources[0].Name != "test" {
+		t.Fatalf("expected name 'test', got %q", result.Config.Sources[0].Name)
+	}
+
+	if result.Config.Sources[1].Name != "test2" {
+		t.Fatalf("expected name 'test2', got %q", result.Config.Sources[1].Name)
+	}
+
+	// Delete the first one
+	if err := svc.Delete(ctx, result.Config.Sources[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Check Config
+	result, err = agentConfigSvc.GetConfig(context.Background(), agentID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.NotModified {
+		t.Fatal("unexpected not_modified")
+	}
+
+	if len(result.Config.Sources) != 1 {
+		t.Fatalf("expected 1 source, got %d", len(result.Config.Sources))
+	}
+
+	if result.Config.Sources[0].Name != "test2" {
+		t.Fatalf("expected name 'test2', got %q", result.Config.Sources[0].Name)
+	}
+}
+
+
+func TestUpdateSourceAndConfigRevision(t *testing.T) {
+	svc, agentConfigSvc, _, _, agentID := newTestSourceService(t)
+	ctx := context.Background()
+
+	// Create a source
+	_, err := svc.Create(ctx, agent.CreateSourceParams{
+		Name:            "test",
+		AgentID:         agentID,
+		RootPathLabel:   "/test",
+		ScanIntervalSec: 40,
+		MaxFileBytes:    100000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Check Config
+	result, err := agentConfigSvc.GetCurrentConfig(context.Background(), agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Revision != 1 {
+		t.Fatalf("unexpected revision %d", result.Revision)
+	}
+
+	if len(result.Config.Sources) != 1 {
+		t.Fatalf("expected 1 source, got %d", len(result.Config.Sources))
+	}
+
+	if result.Config.Sources[0].Name != "test" {
+		t.Fatalf("expected name 'test', got %q", result.Config.Sources[0].Name)
+	}
+
+	// Update the source
+	newName := "test-updated"
+	newRoot := "/test-updated"
+	newScanIntervalSec := int32(60)
+	newMaxFileBytes := int64(100000)
+
+	_, err = svc.Update(ctx, agent.UpdateSourceParams{
+		ID:              result.Config.Sources[0].ID,
+		Name:            &newName,
+		RootPathLabel:   &newRoot,
+		ScanIntervalSec: &newScanIntervalSec,
+		MaxFileBytes:    &newMaxFileBytes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Check Config
+	result2, err := agentConfigSvc.GetConfig(ctx, agentID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result2.NotModified {
+		t.Fatal("unexpected not_modified")
+	}
+
+	if len(result2.Config.Sources) != 1 {
+		t.Fatalf("expected 1 source, got %d", len(result2.Config.Sources))
+	}
+
+	if result2.Config.Sources[0].Name != "test-updated" {
+		t.Fatalf("expected name 'test-updated', got %q", result2.Config.Sources[0].Name)
+	}
+}

@@ -33,7 +33,6 @@ func TestDefaultConfig(t *testing.T) {
 		t.Errorf("unexpected staging directory: %s", cfg.Staging.Directory)
 	}
 
-
 	if cfg.Ingestion.MaxConcurrentUploads != 10 ||
 		cfg.Ingestion.MaxConcurrentPerEdge != 10 ||
 		cfg.Ingestion.MaxConcurrentStaging != 10 {
@@ -336,7 +335,6 @@ ingestion:
 	if cfg.HTTP.Address != "127.0.0.1:8081" {
 		t.Errorf("unexpected http address: %s", cfg.HTTP.Address)
 	}
-
 
 	if cfg.Staging.Directory != "/custom/magnetar-staging" {
 		t.Errorf("staging directory = %q, want %q", cfg.Staging.Directory, "/custom/magnetar-staging")

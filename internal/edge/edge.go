@@ -32,14 +32,9 @@ type Agent struct {
 	logger     *slog.Logger
 }
 
-func New(
-	cfg *config.Config,
-	store *state.Store,
-	components Components,
-	logger *slog.Logger,
-) (*Agent, error) {
+func New(cfg *config.Config, store *state.Store, components Components, logger *slog.Logger) (*Agent, error) {
 	if cfg == nil {
-		return nil, errors.New("agent config is required")
+		return nil, errors.New("edge config is required")
 	}
 
 	if store == nil {
@@ -57,7 +52,6 @@ func New(
 		logger:     logger,
 	}, nil
 }
-
 
 func (a *Agent) Run(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
@@ -118,9 +112,6 @@ func (a *Agent) Run(parent context.Context) error {
 		return nil
 	}
 }
-
-
-
 
 // package agent
 

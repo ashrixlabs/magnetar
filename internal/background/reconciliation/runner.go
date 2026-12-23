@@ -12,10 +12,9 @@ type RunObserver interface {
 	RunFinished(result Result, took time.Duration, err error)
 }
 
-
 type RunnerConfig struct {
 	Interval time.Duration
-	Observer  RunObserver
+	Observer RunObserver
 }
 
 type Runner struct {

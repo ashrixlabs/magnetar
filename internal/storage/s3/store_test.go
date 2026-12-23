@@ -111,7 +111,6 @@ func TestStoreIntegration(t *testing.T) {
 	t.Log("S3 object storage integration test passed")
 }
 
-
 func TestStoreVerifyRejectsInvalidInput(t *testing.T) {
 	store := &Store{}
 	validHash := make([]byte, sha256.Size)

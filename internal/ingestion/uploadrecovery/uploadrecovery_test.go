@@ -481,7 +481,6 @@ func TestUploadRecovery_StagedSessionWithMissingFileIsNotReset(t *testing.T) {
 	}
 }
 
-
 func TestUploadRecovery_RejectsNonRegularStagingEntries(t *testing.T) {
 	tests := []struct {
 		name  string

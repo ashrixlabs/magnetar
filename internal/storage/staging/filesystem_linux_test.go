@@ -838,7 +838,6 @@ func TestValidateSessionID(t *testing.T) {
 	}
 }
 
-
 func TestFilesystem_TotalSizeDoesNotCloseDescriptorsItDoesNotOwn(t *testing.T) {
 	storage, err := NewFilesystem(filepath.Join(t.TempDir(), "staging"))
 	if err != nil {

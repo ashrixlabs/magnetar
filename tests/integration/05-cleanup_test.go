@@ -14,8 +14,6 @@ import (
 	pb "github.com/ashrixlabs/magnetar/proto/gen"
 )
 
-
-
 // Consistently requires cond to hold at every poll for the whole duration.
 func Consistently(t *testing.T, d time.Duration, what string, cond func() bool) {
 	t.Helper()
@@ -337,7 +335,6 @@ func TestManyCleanupCandidatesArePaginated(t *testing.T) {
 			t.Fatal("batch size 3 with 10 candidates never requested a second page")
 		}
 
-		
 		// release_and_every_candidate_is_processed
 		block.Store(false)
 		Eventually(t, 20*time.Second, "all ten sessions cleaned", func() bool {

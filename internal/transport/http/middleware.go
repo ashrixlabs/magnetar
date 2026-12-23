@@ -22,8 +22,6 @@ func RequestIDFrom(ctx context.Context) string {
 	return id
 }
 
-
-
 type statusWriter struct {
 	http.ResponseWriter
 	status int
@@ -38,7 +36,6 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
-
 func (w *statusWriter) Write(b []byte) (int, error) {
 	if !w.wrote {
 		w.WriteHeader(http.StatusOK)
@@ -47,7 +44,6 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	w.bytes += int64(n)
 	return n, err
 }
-
 
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +128,6 @@ func remoteHost(r *http.Request) string {
 	}
 	return host
 }
-
 
 // Chain applies middleware with the FIRST one outermost.
 func Chain(h http.Handler, mws ...func(http.Handler) http.Handler) http.Handler {

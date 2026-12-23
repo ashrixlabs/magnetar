@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -19,17 +20,23 @@ type SourceRepository interface {
 	Delete(ctx context.Context, id string) error
 }
 
+type AgentConfigRepoForSources interface {
+	CreateRevision(ctx context.Context, agentID string, config json.RawMessage) (AgentConfig, error)
+}
+
 var ErrInvalidSourceConfig = errors.New("invalid source configuration")
 
 type SourceService struct {
-	sources SourceRepository
-	agents  AgentRepository
+	sources      SourceRepository
+	agents       AgentRepository
+	agentConfigs AgentConfigRepoForSources
 }
 
-func NewSourceService(sources SourceRepository, agents AgentRepository) *SourceService {
+func NewSourceService(sources SourceRepository, agents AgentRepository, agentConfigs AgentConfigRepoForSources) *SourceService {
 	return &SourceService{
-		sources: sources,
-		agents:  agents,
+		sources:      sources,
+		agentConfigs: agentConfigs,
+		agents:       agents,
 	}
 }
 
@@ -63,6 +70,26 @@ func (s *SourceService) Create(ctx context.Context, params CreateSourceParams) (
 	}
 
 	if err := s.sources.Create(ctx, params); err != nil {
+		return Source{}, err
+	}
+
+	// Get Sources by agent
+	sources, err := s.sources.ListByAgent(ctx, params.AgentID)
+	if err != nil {
+		return Source{}, err
+	}
+
+	newConfig := map[string]any{
+		"sources": sources,
+	}
+	configJSON, err := json.Marshal(newConfig)
+	if err != nil {
+		return Source{}, err
+	}
+
+	// Create new agent config
+	_, err = s.agentConfigs.CreateRevision(ctx, params.AgentID, configJSON)
+	if err != nil {
 		return Source{}, err
 	}
 
@@ -117,12 +144,71 @@ func (s *SourceService) Update(ctx context.Context, params UpdateSourceParams) (
 		return Source{}, fmt.Errorf("%w: max_file_bytes must be positive", ErrInvalidSourceConfig)
 	}
 
-	return s.sources.Update(ctx, params)
+	// Update the source
+	updatedSource, err := s.sources.Update(ctx, params)
+	if err != nil {
+		return Source{}, err
+	}
+
+	// Get all the sources for the agent
+	sources, err := s.sources.ListByAgent(ctx, updatedSource.AgentID)
+	if err != nil {
+		return Source{}, err
+	}
+
+	// Create new config
+	newConfig := map[string]any{
+		"sources": sources,
+	}
+	configJSON, err := json.Marshal(newConfig)
+	if err != nil {
+		return Source{}, err
+	}
+
+	// Create new agent config
+	_, err = s.agentConfigs.CreateRevision(ctx, updatedSource.AgentID, configJSON)
+	if err != nil {
+		return Source{}, err
+	}
+
+	return updatedSource, nil
 }
 
 func (s *SourceService) Delete(ctx context.Context, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
 		return fmt.Errorf("%w: invalid source_id", ErrInvalidSourceConfig)
 	}
-	return s.sources.Delete(ctx, id)
+
+	// Get source to get the agent_id
+	source, err := s.sources.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	if err := s.sources.Delete(ctx, id); err != nil {
+		return err
+	}
+
+	// Get all the sources for the agent
+	sources, err := s.sources.ListByAgent(ctx, source.AgentID)
+	if err != nil {
+		return err
+	}
+
+	// Create new config
+	newConfig := map[string]any{
+		"sources": sources,
+	}
+	configJSON, err := json.Marshal(newConfig)
+	if err != nil {
+		return err
+	}
+
+	// Create new agent config
+	_, err = s.agentConfigs.CreateRevision(ctx, source.AgentID, configJSON)
+	if err != nil {
+		return err
+	}
+
+	return nil
 }

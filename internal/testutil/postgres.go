@@ -133,7 +133,6 @@ func (p *Postgres) Close() error {
 	}
 }
 
-
 func (p *Postgres) open(t testing.TB) {
 	t.Helper()
 
@@ -155,10 +154,10 @@ func (p *Postgres) open(t testing.TB) {
 	logger := slog.New(slog.Default().Handler())
 	logger.Error(
 		"postgres pool",
-		 "total", db.Stat().TotalConns(),
-		 "acquired", db.Stat().AcquiredConns(),
-		 "idle", db.Stat().IdleConns(),
-		 "constructing", db.Stat().ConstructingConns(),
+		"total", db.Stat().TotalConns(),
+		"acquired", db.Stat().AcquiredConns(),
+		"idle", db.Stat().IdleConns(),
+		"constructing", db.Stat().ConstructingConns(),
 	)
 
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -299,6 +298,6 @@ func (p *Postgres) cleanupSeeded(t testing.TB) {
 	}
 }
 
-func (p *Postgres) DbType() string {return "postgres"}
+func (p *Postgres) DbType() string { return "postgres" }
 
 var _ TestDB = (*Postgres)(nil)

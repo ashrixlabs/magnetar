@@ -191,10 +191,10 @@ func NewServerWithDependencies(
 	// BackPressure Config For Ingestion
 	ingestionBackpressure, err := backpressure.NewUploadAdmission(
 		backpressure.UploadAdmissionConfig{
-			MaxConcurrentUploads:  cfg.Ingestion.MaxConcurrentUploads,
-			MaxConcurrentPerEdge:  cfg.Ingestion.MaxConcurrentPerEdge,
-			MaxConcurrentStaging:  cfg.Ingestion.MaxConcurrentStaging,
-			OperationTimeout:      cfg.Ingestion.OperationTimeout.Value(),
+			MaxConcurrentUploads: cfg.Ingestion.MaxConcurrentUploads,
+			MaxConcurrentPerEdge: cfg.Ingestion.MaxConcurrentPerEdge,
+			MaxConcurrentStaging: cfg.Ingestion.MaxConcurrentStaging,
+			OperationTimeout:     cfg.Ingestion.OperationTimeout.Value(),
 		}, nil,
 	)
 
@@ -284,7 +284,7 @@ func NewServerWithDependencies(
 		time.Duration(cfg.Edge.CredentialTTL),
 	)
 	// source service init
-	sourceService := agent.NewSourceService(repositories.Sources, repositories.Agents)
+	sourceService := agent.NewSourceService(repositories.Sources, repositories.Agents, repositories.AgentConfigs)
 
 	// GRPC Transport
 	grpcServer := grpcTransport.New(
@@ -309,10 +309,10 @@ func NewServerWithDependencies(
 		AgentService:   agentService,
 		SourceService:  sourceService,
 		AdminIngestion: adminIngestion,
-		DBPing:      repositories.Ping,
-		StoragePing: storagePing,
-		Metrics:     prometheusMetrics,
-		AdminHash:   opts.AdminPassHash,
+		DBPing:         repositories.Ping,
+		StoragePing:    storagePing,
+		Metrics:        prometheusMetrics,
+		AdminHash:      opts.AdminPassHash,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("initialize http server: %w", err)

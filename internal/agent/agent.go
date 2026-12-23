@@ -108,10 +108,6 @@ type UpdateSourceParams struct {
 	MaxFileBytes    *int64
 }
 
-
-
-
-
 type UploadState string
 
 const (
@@ -130,11 +126,24 @@ type HeartbeatResult struct {
 	LatestConfigRevision int64
 }
 
+type ParsedConfig struct {
+	Sources []Source `json:"sources"`
+}
+
 type ConfigResult struct {
 	Revision    int64
-	Config      json.RawMessage
+	Config      ParsedConfig
 	UpdatedAt   time.Time
 	NotModified bool
+}
+
+type AgentParsedConfig struct {
+	ID        string
+	AgentID   string
+	Revision  int64
+	Config    ParsedConfig
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type AgentConfig struct {

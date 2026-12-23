@@ -1,4 +1,3 @@
-
 package config
 
 import (
@@ -32,6 +31,7 @@ type Config struct {
 	ChunkBytes        int
 	RPCTimeout        time.Duration
 	HeartbeatInterval time.Duration
+	ServerPlaintext   bool
 }
 
 type yamlConfig struct {
@@ -42,6 +42,7 @@ type yamlConfig struct {
 	ChunkBytes         int    `yaml:"chunk_bytes"`
 	RPCTimeout         string `yaml:"rpc_timeout"`
 	HeartbeatInterval  string `yaml:"heartbeat_interval"`
+	ServerPlaintext    bool   `yaml:"server_plaintext"`
 }
 
 // Load reads, defaults, and validates the agent configuration.
@@ -79,6 +80,7 @@ func Load(path string) (*Config, error) {
 		AuthorizationToken: raw.AuthorizationToken,
 		UploadWorkers:      raw.UploadWorkers,
 		ChunkBytes:         raw.ChunkBytes,
+		ServerPlaintext:    raw.ServerPlaintext,
 	}
 
 	if raw.StateDB == "" {

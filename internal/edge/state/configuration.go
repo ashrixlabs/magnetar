@@ -1,6 +1,5 @@
 package state
 
-
 import (
 	"context"
 	"database/sql"

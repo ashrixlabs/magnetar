@@ -11,10 +11,10 @@ func newTestAdmission(t *testing.T) *UploadAdmission {
 	t.Helper()
 
 	a, err := NewUploadAdmission(UploadAdmissionConfig{
-		MaxConcurrentUploads:  2,
-		MaxConcurrentPerEdge:  1,
-		MaxConcurrentStaging:  1,
-		OperationTimeout:      30 * time.Second,
+		MaxConcurrentUploads: 2,
+		MaxConcurrentPerEdge: 1,
+		MaxConcurrentStaging: 1,
+		OperationTimeout:     30 * time.Second,
 	}, nil)
 	if err != nil {
 		t.Fatal(err)

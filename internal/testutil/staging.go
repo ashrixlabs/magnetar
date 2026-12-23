@@ -74,7 +74,6 @@ func (s *Staging) open(t testing.TB) {
 	s.FS = fs
 }
 
-
 // Decorator wraps the real staging filesystem in a StagingDecorator for
 // per-method error injection.
 func (s *Staging) Decorator() *StagingDecorator {
@@ -222,7 +221,7 @@ func (f *StagingFileDecorator) Close() error {
 }
 
 var (
-	_ staging.Storage         = (*StagingDecorator)(nil)
 	_ staging.Storage = (*StagingDecorator)(nil)
-	_ staging.File            = (*StagingFileDecorator)(nil)
+	_ staging.Storage = (*StagingDecorator)(nil)
+	_ staging.File    = (*StagingFileDecorator)(nil)
 )

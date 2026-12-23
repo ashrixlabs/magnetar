@@ -390,6 +390,7 @@ func TestApplyConfigurationRollsBackOnDatabaseFailure(t *testing.T) {
 		t.Fatal("transaction did not roll back source enabled state")
 	}
 }
+
 // ---------------------------------------------------------------------
 // Metadata tests
 // ---------------------------------------------------------------------

@@ -14,7 +14,10 @@ import (
 	// "github.com/ashrixlabs/magnetar/internal/agent"
 	"github.com/ashrixlabs/magnetar/internal/edge"
 	"github.com/ashrixlabs/magnetar/internal/edge/config"
+	// "github.com/ashrixlabs/magnetar/internal/edge/heartbeat"
+	// "github.com/ashrixlabs/magnetar/internal/edge/runtimeconfig"
 	"github.com/ashrixlabs/magnetar/internal/edge/state"
+	"github.com/ashrixlabs/magnetar/internal/edge/transport"
 	"github.com/ashrixlabs/magnetar/internal/logger"
 )
 
@@ -74,16 +77,12 @@ func run() error {
 	defer stop()
 
 	// --------------------------------------------------
-	// 4. Prepare state database directory
+	// 4. Open SQLite state database
 	// --------------------------------------------------
 
 	if err := os.MkdirAll(filepath.Dir(cfg.StateDB), 0700); err != nil {
 		return fmt.Errorf("create state directory: %w", err)
 	}
-
-	// --------------------------------------------------
-	// 5. Open SQLite state database
-	// --------------------------------------------------
 
 	store, err := state.OpenStore(ctx, logger, state.SQLiteConfig{
 		DSN:         cfg.StateDB,
@@ -101,37 +100,64 @@ func run() error {
 	logger.Info("state database opened")
 
 	// --------------------------------------------------
-	// 6. Load cached agent configuration
+	// 5. Load cached agent configuration
 	// --------------------------------------------------
 
-	revision, err := store.GetConfigRevision(ctx)
+	// runtimeConfig, err := runtimeconfig.NewRuntimeConfig(ctx, store)
+	// if err != nil {
+	// 	return fmt.Errorf("initialize runtime configuration: %w", err)
+	// }
+
+
+	// logger.Info(
+	// 	"cached configuration loaded",
+	// 	"revision", runtimeConfig.Revision(),
+	// 	"total_sources", len(runtimeConfig.ListSources()),
+	// 	"enabled_sources", runtimeConfig.EnabledSourcesCount(),
+	// )
+
+	// if runtimeConfig.Revision() == 0 {
+	// 	logger.Info("agent has no cached server configuration; bootstrap required")
+	// }
+
+	// 6. Initialize runtime configuration manager.
+	
+
+	// --------------------------------------------------
+	// 7. GRPC Transport Client initialization
+	// --------------------------------------------------
+	transport, err := transport.NewGRPCClient(transport.DialConfig{
+		Address:   cfg.ServerAddress,
+		Token:     cfg.AuthorizationToken,
+		Plaintext: cfg.ServerPlaintext,
+	})
 	if err != nil {
-		return fmt.Errorf("load configuration revision: %w", err)
+		return fmt.Errorf("initialize server transport: %w", err)
 	}
-
-	sources, err := store.ListSources(ctx)
-	if err != nil {
-		return fmt.Errorf("load cached sources: %w", err)
-	}
-
-	enabledSources := 0
-
-	for _, source := range sources {
-		if source.Enabled {
-			enabledSources++
+	defer func() {
+		if err := transport.Close(); err != nil {
+			logger.Error("close transport", "error", err)
 		}
-	}
+	}()
 
-	logger.Info(
-		"cached configuration loaded",
-		"revision", revision,
-		"total_sources", len(sources),
-		"enabled_sources", enabledSources,
-	)
 
-	if revision == 0 {
-		logger.Info("agent has no cached server configuration; bootstrap required")
-	}
+	// --------------------------------------------------
+	// 8. Initialize heartbeat component
+	// --------------------------------------------------
+	// _, err = heartbeat.New(
+	// 	transport,
+	// 	store,
+	// 	heartbeat.Config{
+	// 		Interval:       cfg.HeartbeatInterval,
+	// 		RPCTimeout:     cfg.RPCTimeout,
+	// 		InitialBackoff: time.Second,
+	// 		MaxBackoff:     time.Minute,
+	// 	},
+	// 	logger,
+	// )
+	// if err != nil {
+	// 	return fmt.Errorf("initialize heartbeat: %w", err)
+	// }
 
 	// --------------------------------------------------
 	// 8. Initialize components
@@ -174,4 +200,3 @@ func run() error {
 
 	return nil
 }
-

@@ -278,7 +278,6 @@ func (s *Filesystem) Close() error {
 	return nil
 }
 
-
 // func (s *Filesystem) TotalSize() (int64, error) {
 // 	if s.closed {
 // 		return 0, ErrClosed
@@ -406,7 +405,6 @@ func (s *Filesystem) TotalSize() (int64, error) {
 
 	return total, nil
 }
-
 
 func stagingFilename(sessionID string) (string, error) {
 	id, err := uuid.Parse(sessionID)

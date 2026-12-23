@@ -10,4 +10,3 @@ func TestRegistriesAreIndependent(t *testing.T) {
 		t.Fatalf("registries share state: %v", v)
 	}
 }
-

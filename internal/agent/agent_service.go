@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 	"github.com/google/uuid"
+	"time"
 )
 
 type AgentRepository interface {
@@ -23,8 +23,6 @@ type AgentRepository interface {
 	// SetStatus(ctx context.Context, id string, status AgentStatus) error
 }
 
-
-
 // AgentConfigRepository defines persistence operations for versioned agent configurations.
 type AgentConfigRepository interface {
 	GetApplied(ctx context.Context, agentID string) (AgentConfig, error)
@@ -36,9 +34,9 @@ type AgentConfigRepository interface {
 }
 
 const (
-	maxConfigSize = 1 << 20 // 1 MiB
+	maxConfigSize    = 1 << 20 // 1 MiB
 	credentialPrefix = "mgt_"
-	credentialBytes = 32
+	credentialBytes  = 32
 )
 
 type IssuedCredential struct {
@@ -57,6 +55,7 @@ type AgentService struct {
 func NewAgentService(
 	agentRepo AgentRepository,
 	agentConfigRepo AgentConfigRepository,
+	// sourceRepo SourceRepository,
 	credTTL time.Duration,
 ) *AgentService {
 	return &AgentService{
@@ -166,7 +165,6 @@ func (i *AgentService) Rotate(ctx context.Context, agentID string) (string, erro
 	return issued.Plaintext, nil
 }
 
-
 // Heartbeat records agent liveness and returns the currently assigned
 // configuration revision.
 func (s *AgentService) Heartbeat(ctx context.Context, agentID string, appliedRevision int64) (HeartbeatResult, error) {
@@ -231,63 +229,50 @@ func (s *AgentService) GetConfig(ctx context.Context, agentID string, knownRevis
 		return ConfigResult{}, ErrKnownRevisionAhead
 	}
 
+	// Parse ConfigItems from json.RawMessage
+	var parsedConfig ParsedConfig
+	if err := json.Unmarshal(current.Config, &parsedConfig); err != nil {
+		return ConfigResult{}, fmt.Errorf(
+			"parse agent config: %w", err,
+		)
+	}
+
 	return ConfigResult{
 		Revision:  current.Revision,
-		Config:    current.Config,
+		Config:    parsedConfig,
 		UpdatedAt: current.CreatedAt,
 	}, nil
 }
 
-// SetConfig creates and assigns a complete configuration snapshot.
-// This is intended for trusted operator-side application code.
-func (s *AgentService) SetConfig(ctx context.Context, agentID string, config json.RawMessage) (AgentConfig, error) {
-	if agentID == "" {
-		return AgentConfig{}, errors.New(
-			"agent ID cannot be empty",
-		)
-	}
-
-	if len(config) == 0 || len(config) > maxConfigSize {
-		return AgentConfig{}, fmt.Errorf(
-			"configuration size must be between 1 and %d bytes",
-			maxConfigSize,
-		)
-	}
-
-	if !json.Valid(config) {
-		return AgentConfig{}, errors.New(
-			"invalid configuration JSON",
-		)
-	}
-
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(config, &object); err != nil || object == nil {
-		return AgentConfig{}, errors.New(
-			"configuration must be a JSON object",
-		)
-	}
-
-	result, err := s.agentConfigRepo.CreateRevision(ctx, agentID, config)
-	if err != nil {
-		return AgentConfig{}, fmt.Errorf(
-			"create agent config revision: %w", err,
-		)
-	}
-
-	return result, nil
-}
 
 // GetCurrentConfig returns the latest assigned configuration snapshot for an agent.
-func (s *AgentService) GetCurrentConfig(ctx context.Context, agentID string) (AgentConfig, error) {
+func (s *AgentService) GetCurrentConfig(ctx context.Context, agentID string) (AgentParsedConfig, error) {
 	if agentID == "" {
-		return AgentConfig{}, errors.New("agent ID cannot be empty")
+		return AgentParsedConfig{}, errors.New("agent ID cannot be empty")
 	}
 
 	current, err := s.agentConfigRepo.GetLatest(ctx, agentID)
 	if err != nil {
-		return AgentConfig{}, fmt.Errorf("get current agent config: %w", err)
+		return AgentParsedConfig{}, fmt.Errorf("get current agent config: %w", err)
 	}
-	return current, nil
+
+
+	// Parse ConfigItems from json.RawMessage
+	var parsedConfig ParsedConfig
+	if err := json.Unmarshal(current.Config, &parsedConfig); err != nil {
+		return AgentParsedConfig{}, fmt.Errorf(
+			"parse agent config: %w", err,
+		)
+	}
+
+	return AgentParsedConfig{
+		ID: current.ID,
+		AgentID: current.AgentID,
+		Revision: current.Revision,
+		Config: parsedConfig,
+		CreatedAt: current.CreatedAt,
+		UpdatedAt: current.UpdatedAt,
+	}, nil
 }
 
 // ListConfigRevisions returns paginated configuration revisions for an agent.
@@ -297,7 +282,6 @@ func (s *AgentService) ListConfigRevisions(ctx context.Context, agentID string, 
 	}
 	return s.agentConfigRepo.ListRevisions(ctx, agentID, limit, cursor)
 }
-
 
 func GenerateCredential() (IssuedCredential, error) {
 	var secret [credentialBytes]byte

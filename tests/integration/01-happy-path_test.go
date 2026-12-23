@@ -12,7 +12,6 @@ import (
 	"google.golang.org/grpc"
 )
 
-
 func TestHappyPath(t *testing.T) {
 	h := NewHarness(t)
 	ctx := h.Ctx(t)
@@ -86,7 +85,7 @@ func TestHappyPath(t *testing.T) {
 			UploadSessionId: sessionID,
 			Offset:          uint64(lastStart),
 			Data:            file.Data[lastStart:],
-		},grpc.WaitForReady(true))
+		}, grpc.WaitForReady(true))
 		if err != nil {
 			t.Fatalf("retry last chunk: %v", err)
 		}

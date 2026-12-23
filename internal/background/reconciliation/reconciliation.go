@@ -6,8 +6,6 @@ import (
 
 type IssueKind string
 
-
-
 const (
 	IssueMissingObject      IssueKind = "MISSING_OBJECT"
 	IssueInvalidObjectKey   IssueKind = "INVALID_OBJECT_KEY"

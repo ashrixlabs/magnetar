@@ -181,8 +181,6 @@ func (h *Harness) uploadWhole(ctx context.Context, sourceID string, f TestFile) 
 	return sid, nil
 }
 
-
-
 // assertCommittedFor checks the latest version of f under sourceID and the
 // stored bytes (VerifyCommitted only knows the harness agent's source).
 func (h *Harness) assertCommittedFor(t *testing.T, ctx context.Context, sourceID string, f TestFile) {
@@ -387,7 +385,6 @@ func TestStagingQuotaExhaustionIsRejectedSafely(t *testing.T) {
 }
 
 // ---------- IT-47 (b): capacity returns once data is removed ----------
-
 
 func TestStagingQuotaIsReleasedWhenCleanupRemovesData(t *testing.T) {
 	h := NewHarness(t)
@@ -609,7 +606,6 @@ func TestConcurrentAgentsStayIsolated(t *testing.T) {
 		}
 	})
 }
-
 
 // ---------- IT-51 ----------
 

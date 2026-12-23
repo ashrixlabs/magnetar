@@ -117,8 +117,6 @@ func noRunError(t *testing.T, rs *runningServer) {
 	}
 }
 
-
-
 // ---------- IT-53 ----------
 
 func TestServerStartsAllWorkersAndWiresDependencies(t *testing.T) {
@@ -146,7 +144,6 @@ func TestServerStartsAllWorkersAndWiresDependencies(t *testing.T) {
 		Consistently(t, 500*time.Millisecond, "Run stays running", func() bool { return len(rs.runErr) == 0 })
 	})
 }
-
 
 // ---------- IT-54 ----------
 
@@ -206,8 +203,6 @@ func TestUnexpectedSchedulerTerminationStopsTheServer(t *testing.T) {
 	}
 	mustShutdown(t, rs.srv, 20*time.Second) // the supervisor's next step must work
 }
-
-
 
 // ---------- IT-55 (b): operational errors are not ----------
 
@@ -278,7 +273,6 @@ func TestOperationalWorkerErrorsDoNotStopTheServer(t *testing.T) {
 		serving(t, NewRandomFile(t, "docs/op-3.bin", 1_000))
 	})
 }
-
 
 // ---------- IT-56 ----------
 
@@ -352,7 +346,6 @@ func TestGracefulShutdownDuringActiveUploadDrainsAndKeepsStateRecoverable(t *tes
 		h.FinishAndVerify(t, ctx, sid, file, 1)
 	})
 }
-
 
 // ---------- IT-57 ----------
 
@@ -445,7 +438,6 @@ func TestShutdownDuringActivePromotionDoesNotCloseResourcesInUse(t *testing.T) {
 	})
 }
 
-
 // ---------- IT-58 ----------
 
 func TestRestartRediscoversPersistedWork(t *testing.T) {
@@ -534,6 +526,3 @@ func TestContextCancellationStopsIdleWorkersCleanly(t *testing.T) {
 
 	step("shutdown_completes", func(t *testing.T) { mustShutdown(t, rs.srv, 20*time.Second) })
 }
-
-
-
