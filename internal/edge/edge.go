@@ -18,16 +18,14 @@ type Component interface {
 }
 
 type Components struct {
-	Transport Component
 	Heartbeat Component
 	Scanner   Component
 	Uploader  Component
 }
 
 type Agent struct {
-	config *config.Config
-	store  *state.Store
-
+	config     *config.Config
+	store      *state.Store
 	components Components
 	logger     *slog.Logger
 }
@@ -54,6 +52,10 @@ func New(cfg *config.Config, store *state.Store, components Components, logger *
 }
 
 func (a *Agent) Run(parent context.Context) error {
+	if parent == nil {
+		return errors.New("parent context is required")
+	}
+
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
@@ -61,36 +63,50 @@ func (a *Agent) Run(parent context.Context) error {
 		name string
 		run  Component
 	}{
-		{"transport", a.components.Transport},
 		{"heartbeat", a.components.Heartbeat},
 		{"scanner", a.components.Scanner},
 		{"uploader", a.components.Uploader},
 	}
 
-	errCh := make(chan error, len(components))
+	type componentResult struct {
+		name string
+		err  error
+	}
+
+	results := make(chan componentResult, len(components))
 
 	var wg sync.WaitGroup
+	active := 0
 
 	for _, component := range components {
 		if component.run == nil {
 			continue
 		}
 
+		active++
 		wg.Add(1)
 
 		go func(name string, component Component) {
 			defer wg.Done()
 
 			a.logger.Info("starting component", "component", name)
-
-			if err := component.Run(ctx); err != nil &&
-				!errors.Is(err, context.Canceled) {
-				errCh <- fmt.Errorf("%s: %w", name, err)
+			err := component.Run(ctx)
+			if ctx.Err() == nil {
+				if err == nil {
+					err = errors.New("component stopped unexpectedly")
+				}
+				results <- componentResult{
+					name: name,
+					err:  err,
+				}
 				cancel()
 			}
-
 			a.logger.Info("component stopped", "component", name)
 		}(component.name, component.run)
+	}
+
+	if active == 0 {
+		return errors.New("no edge components configured")
 	}
 
 	done := make(chan struct{})
@@ -101,46 +117,26 @@ func (a *Agent) Run(parent context.Context) error {
 	}()
 
 	select {
-	case err := <-errCh:
+	case result := <-results:
 		cancel()
 		<-done
-		return err
-
+		return fmt.Errorf("component %s: %w", result.name, result.err)
 	case <-parent.Done():
 		cancel()
 		<-done
 		return nil
+	case <-done:
+		// All components stopped. If the parent wasn't cancelled,
+		// at least one component terminated unexpectedly.
+		select {
+		case result := <-results:
+			return fmt.Errorf(
+				"component %s: %w",
+				result.name,
+				result.err,
+			)
+		default:
+			return errors.New("all edge components stopped unexpectedly")
+		}
 	}
 }
-
-// package agent
-
-// import (
-// 	"context"
-// 	"log/slog"
-// )
-
-// // Placeholder is temporary infrastructure for components
-// // that have not yet been implemented.
-// type Placeholder struct {
-// 	name   string
-// 	logger *slog.Logger
-// }
-
-// func NewPlaceholder(name string, logger *slog.Logger) *Placeholder {
-// 	return &Placeholder{
-// 		name:   name,
-// 		logger: logger,
-// 	}
-// }
-
-// func (p *Placeholder) Run(ctx context.Context) error {
-// 	p.logger.Info(
-// 		"component initialized; implementation pending",
-// 		"component", p.name,
-// 	)
-
-// 	<-ctx.Done()
-
-// 	return ctx.Err()
-// }

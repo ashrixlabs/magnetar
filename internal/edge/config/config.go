@@ -16,6 +16,8 @@ import (
 
 const (
 	defaultUploadWorkers     = 4
+	defaultScanWorkers       = 4
+	defaultScanQueueSize     = 100
 	defaultChunkBytes        = 1 << 20 // 1 MiB
 	defaultRPCTimeout        = 30 * time.Second
 	defaultHeartbeatInterval = 30 * time.Second
@@ -27,8 +29,12 @@ type Config struct {
 	AuthorizationToken string
 	StateDB            string
 
-	UploadWorkers     int
+	UploadWorkers int
+	ScanWorkers       int
+	ScanQueueSize     int
 	ChunkBytes        int
+
+
 	RPCTimeout        time.Duration
 	HeartbeatInterval time.Duration
 	ServerPlaintext   bool
@@ -39,6 +45,8 @@ type yamlConfig struct {
 	AuthorizationToken string `yaml:"authorization_token"`
 	StateDB            string `yaml:"state_db"`
 	UploadWorkers      int    `yaml:"upload_workers"`
+	ScanWorkers       int    `yaml:"scan_workers"`
+	ScanQueueSize     int    `yaml:"scan_queue_size"`
 	ChunkBytes         int    `yaml:"chunk_bytes"`
 	RPCTimeout         string `yaml:"rpc_timeout"`
 	HeartbeatInterval  string `yaml:"heartbeat_interval"`
@@ -54,6 +62,8 @@ func Load(path string) (*Config, error) {
 
 	raw := yamlConfig{
 		UploadWorkers:     defaultUploadWorkers,
+		ScanWorkers:       defaultScanWorkers,
+		ScanQueueSize:     defaultScanQueueSize,
 		ChunkBytes:        defaultChunkBytes,
 		RPCTimeout:        defaultRPCTimeout.String(),
 		HeartbeatInterval: defaultHeartbeatInterval.String(),
@@ -79,6 +89,8 @@ func Load(path string) (*Config, error) {
 		ServerAddress:      strings.TrimSpace(raw.ServerAddress),
 		AuthorizationToken: raw.AuthorizationToken,
 		UploadWorkers:      raw.UploadWorkers,
+		ScanWorkers:        raw.ScanWorkers,
+		ScanQueueSize:      raw.ScanQueueSize,
 		ChunkBytes:         raw.ChunkBytes,
 		ServerPlaintext:    raw.ServerPlaintext,
 	}
@@ -146,6 +158,14 @@ func (c *Config) Validate() error {
 
 	if c.UploadWorkers <= 0 {
 		return errors.New("upload_workers must be greater than zero")
+	}
+
+	if c.ScanWorkers <= 0 {
+		return errors.New("scan_workers must be greater than zero")
+	}
+
+	if c.ScanQueueSize <= 0 {
+		return errors.New("scan_queue_size must be greater than zero")
 	}
 
 	if c.ChunkBytes <= 0 {

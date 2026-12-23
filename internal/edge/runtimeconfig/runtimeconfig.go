@@ -158,13 +158,22 @@ func (r *RuntimeConfig) Reload(ctx context.Context) error {
 }
 
 func (r *RuntimeConfig) Revision() int64 {
-	return r.current.Load().Revision
+    current := r.current.Load()
+    if current == nil {
+        return 0
+    }
+
+    return current.Revision
 }
 
 func (r *RuntimeConfig) ListSources() []state.Source {
-	return r.current.Load().Sources
-}
+    current := r.current.Load()
+    if current == nil {
+        return nil
+    }
 
+    return cloneConfiguration(*current).Sources
+}
 func (r *RuntimeConfig) EnabledSourcesCount() int {
 	count := 0
 	for _, source := range r.current.Load().Sources {

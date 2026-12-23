@@ -141,7 +141,7 @@ func run() error {
 	// --------------------------------------------------
 	// 8. Initialize heartbeat component
 	// --------------------------------------------------
-	hb, err := heartbeat.New(
+	heartb, err := heartbeat.New(
 		transport,
 		runtimeConfig,
 		heartbeat.Config{
@@ -155,18 +155,16 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("initialize heartbeat: %w", err)
 	}
-	_ = hb.Run(ctx)
 
 	// --------------------------------------------------
 	// 8. Initialize components
 	// --------------------------------------------------
 
-	// components := agent.Components{
-	// 	Transport: agent.NewPlaceholder("transport", logger),
-	// 	Heartbeat: agent.NewPlaceholder("heartbeat", logger),
-	// 	Scanner:   agent.NewPlaceholder("scanner", logger),
-	// 	Uploader:  agent.NewPlaceholder("uploader", logger),
-	// }
+	components := edge.Components{
+		Heartbeat: heartb,
+		// Scanner:   agent.NewPlaceholder("scanner", logger),
+		// Uploader:  agent.NewPlaceholder("uploader", logger),
+	}
 
 	// --------------------------------------------------
 	// 9. Initialize agent
@@ -175,7 +173,7 @@ func run() error {
 	app, err := edge.New(
 		cfg,
 		store,
-		edge.Components{},
+		components,
 		logger,
 	)
 	if err != nil {
